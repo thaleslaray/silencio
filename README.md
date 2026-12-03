@@ -63,6 +63,12 @@ A Folha manda só a primeira foto da galeria; as outras chegam por script, e na 
 **No New York Times a matéria veio curta.**
 Sem assinatura, o NYT só manda o começo. A leitura mostra o que veio e avisa no fim. Isso não tem como mudar, nem é pra ter.
 
+**No fim da matéria apareceu "Leitura montada pelo modo de reserva".**
+O site mudou o layout e a extensão não achou o texto no lugar de sempre, então montou a leitura pelo maior bloco de texto da página. Pode faltar algum pedaço ou sobrar um "leia também". Se algo parecer estranho, clique em **Ver original**.
+
+**Uma matéria do Estadão abriu do jeito normal.**
+A extensão reconhece matéria do Estadão pelo endereço, e só quando o final dele tem pelo menos cinco palavras (tipo `/brasil/lula-assina-mp-que-recria-o-ministerio/`). Matéria de título bem curto, home, seção e página de colunista abrem como o site mostra.
+
 **Atualizei os arquivos e nada mudou.**
 Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensions`.
 
@@ -73,6 +79,7 @@ Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta dep
 
 - **Estadão entrou na lista.** As matérias do Estadão (inclusive as do Acervo) abrem em leitura limpa, com fotos, legendas e a miniatura dos vídeos.
 - **Modo de reserva.** Se um site mudar o layout e a extensão não achar mais o texto no lugar de sempre, ela tenta montar a leitura sozinha a partir da própria página (o maior bloco de texto), e avisa no fim da matéria. Antes, nesse caso, ela só devolvia a página original.
+- **Mais páginas viram leitura.** Por causa do modo de reserva, algumas colunas do UOL e páginas da Folha com layout diferente, que antes abriam do jeito normal, agora também vêm limpas.
 
 Já tinha instalado? Atualize a pasta e clique na seta circular do card em `chrome://extensions`.
 
