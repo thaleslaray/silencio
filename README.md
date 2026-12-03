@@ -99,6 +99,8 @@ Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta dep
 - **Painel novo no ícone.** Mostra o que está acontecendo na aba, quantas coisas foram removidas e o atalho.
 - Da 2.9.0: o **Estadão** entrou na lista e o **modo de reserva** monta a leitura quando um site muda o layout.
 
+Na **3.0.1**: as matérias de UOL, Folha, Globo, Estadão e NYT voltaram a abrir sem nenhum script do site. Desde a 2.9.0, o Chrome ignorava a regra que bloqueia os scripts (a leitura aparecia limpa, mas o site rodava por baixo).
+
 Já tinha instalado? Atualize a pasta e clique na seta circular do card em `chrome://extensions`.
 
 ## Aviso

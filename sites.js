@@ -6,7 +6,7 @@
 var MATERIA_GENERICA = /(\.[gs]?html?$)|(^\/live\/.+)/;
 
 // Estadão não usa extensão de arquivo: a matéria é /<seção>/.../<slug>/, com o slug de pelo menos 5 palavras ligadas por hífen
-// e barra no fim. Seção, colunista e home têm slug curto e ficam de fora. Mesmo critério da regra 5 do rules.json e do background.js.
+// e barra no fim. Seção, colunista e home têm slug curto e ficam de fora. Mesmo critério da regra 16 do rules.json e do background.js.
 var MATERIA_ESTADAO = /^\/([^\/?#]+\/)+[a-z0-9]+(-[a-z0-9]+){4,}\/$/i;
 
 var SITES = (function () {

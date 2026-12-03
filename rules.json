@@ -78,7 +78,7 @@
       ]
     },
     "condition": {
-      "regexFilter": "^https://(([a-z0-9-]+\\.)*(uol\\.com\\.br|globo\\.com|nytimes\\.com)/([^?#]*\\.[gs]?html?|live/[^?#]+)|([a-z0-9-]+\\.)*estadao\\.com\\.br/([^/?#]+/)+[a-z0-9]+(-[a-z0-9]+){4,}/)([?#]|$)",
+      "regexFilter": "^https://([a-z0-9-]+\\.)*(uol\\.com\\.br|globo\\.com|nytimes\\.com)/([^?#]*\\.[gs]?html?|live/[^?#]+)([?#]|$)",
       "resourceTypes": [
         "main_frame",
         "sub_frame",
@@ -267,6 +267,32 @@
       ],
       "initiatorDomains": [
         "estadao.com.br"
+      ]
+    }
+  },
+  {
+    "id": 16,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [
+        {
+          "header": "Content-Security-Policy",
+          "operation": "append",
+          "value": "script-src 'none'"
+        }
+      ]
+    },
+    "condition": {
+      "requestDomains": [
+        "estadao.com.br"
+      ],
+      "regexFilter": "^https://[^/?#]+/([^/?#]+/)+[a-z0-9]+(-[a-z0-9]+){4,}/([?#]|$)",
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "other",
+        "xmlhttprequest"
       ]
     }
   }

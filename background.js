@@ -122,7 +122,7 @@ try {
 var URLS_MATERIA = [
   // por extensão de arquivo (igual à regra 5 do rules.json); a leitura decide pelo conteúdo
   /^https:\/\/([a-z0-9-]+\.)*(uol\.com\.br|globo\.com|nytimes\.com)\/([^?#]*\.[gs]?html?|live\/[^?#]+)([?#]|$)/,
-  // Estadão: /<seção>/.../<slug>/ com slug de 5 palavras ou mais (mesma alternativa da regra 5)
+  // Estadão: /<seção>/.../<slug>/ com slug de 5 palavras ou mais (mesmo critério da regra 16)
   /^https:\/\/([a-z0-9-]+\.)*estadao\.com\.br\/([^\/?#]+\/)+[a-z0-9]+(-[a-z0-9]+){4,}\/([?#]|$)/
 ];
 
