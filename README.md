@@ -54,7 +54,10 @@ Vá em `chrome://extensions` e veja se o card Silêncio está ligado. Se tiver m
 Clique em **Ver original** na barra de cima.
 
 **Vídeo, comentário ou login não funciona.**
-É esperado: na leitura nenhum script roda. Use **Ver original**.
+É esperado: na leitura nenhum script roda. O vídeo aparece como uma foto com o selo **▶ Vídeo**; clique nela que abre a página original pra assistir. Comentário e login, só em **Ver original**.
+
+**A galeria de fotos da Folha só mostra uma foto.**
+A Folha manda só a primeira foto da galeria; as outras chegam por script, e na leitura script não roda. As demais estão em **Ver original**.
 
 **No New York Times a matéria veio curta.**
 Sem assinatura, o NYT só manda o começo. A leitura mostra o que veio e avisa no fim. Isso não tem como mudar, nem é pra ter.
@@ -64,6 +67,14 @@ Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensio
 
 **Quero tirar a extensão.**
 Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta depois.
+
+## O que mudou na versão 2.8.0
+
+- **Saiu o resumo pela IA.** Ele carregava um modelo de 4 GB do Chrome e deixava o computador lento, às vezes travado. Sem ele, a extensão ficou leve.
+- **Menos trabalho escondido.** A limpeza que a extensão faz nos sites agora roda uma vez por site enquanto o Chrome estiver aberto, e não a cada página.
+- **Fotos que sumiam voltaram:** a primeira foto das galerias da Folha, a imagem de abertura do NYT quando ela é um vídeo curto, a miniatura dos vídeos da Globo (com o selo **▶ Vídeo**) e fotos no meio do texto do UOL.
+
+Já tinha instalado? Atualize a pasta e clique na seta circular do card em `chrome://extensions`.
 
 ## Aviso
 
