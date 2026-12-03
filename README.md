@@ -1,15 +1,13 @@
 # Silêncio
 
-Uma extensão pro Chrome que abre notícias **só com o texto**. Sem anúncio, sem popup, sem "assine agora", sem vídeo tocando sozinho. E com um resumo em português feito pela IA que já vem dentro do Chrome, rodando no seu computador.
+Uma extensão pro Chrome que abre notícias **só com o texto**. Sem anúncio, sem popup, sem "assine agora", sem vídeo tocando sozinho.
 
-Basicamente: você clica numa matéria, e em vez daquela confusão, aparece uma página limpa com o título, a foto, o texto e um resumo de 5 linhas do lado. Só isso.
+Basicamente: você clica numa matéria, e em vez daquela confusão, aparece uma página limpa com o título, a foto e o texto. Só isso.
 
 ## Pra que serve
 
 - Ler sem distração. Nenhum script do site roda na matéria.
 - Ler sem ser rastreado. Os domínios de anúncio e de rastreio são bloqueados.
-- Entender rápido. O resumo aparece em segundos, em português, mesmo quando a matéria é em inglês.
-- Nada sai do seu computador. A IA é a do próprio Chrome; o texto da matéria não vai pra nenhum servidor.
 
 ## Onde funciona
 
@@ -47,14 +45,6 @@ Na barra de cima da leitura você tem:
 
 O ícone da extensão fica **verde com um número** quando bloqueou algo na página. Passe o mouse em cima pra ver o total desde a instalação.
 
-## O resumo
-
-Do lado esquerdo do texto (ou em cima, no celular e em janela estreita) aparece o quadro **Resumo**, com 3 a 5 tópicos. Ele é feito pelo Gemini Nano, a IA embutida do Chrome, na sua máquina.
-
-- Na primeira vez pode aparecer um botão **Baixar e resumir**. É o Chrome baixando o modelo de IA, uma vez só, alguns minutos. Depois disso é automático.
-- Precisa de Chrome recente (138 ou mais novo), uns 22 GB livres no disco e 16 GB de memória. Se o seu computador não tiver, o quadro avisa e o resto da extensão funciona normal.
-- A IA pode errar um detalhe. Use o resumo como mapa, não como fonte.
-
 ## Perguntas comuns
 
 **A matéria abriu normal, com anúncio e tudo.**
@@ -81,4 +71,4 @@ Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta dep
 
 ## Pra quem é técnico
 
-Como funciona por dentro, regras de rede, seletores de cada site e a arquitetura do resumo: [TECNICO.md](TECNICO.md).
+Como funciona por dentro, regras de rede, seletores de cada site e como o modo leitura é montado: [TECNICO.md](TECNICO.md).

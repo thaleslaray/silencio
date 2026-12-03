@@ -2,8 +2,6 @@
 'use strict';
 
 var VERDE = '#1E8E3E';
-// Só as regras do Piano (1), do Offerwall (2) e do paywall do O Globo (10) contam como popup; 3 e 4 não.
-var REGRAS_POPUP = [1, 2, 10, 14];
 
 var ICONE_VERDE = {
   16: 'icons/verde-16.png',
@@ -94,13 +92,6 @@ async function atualizarIcone(tabId) {
   }
 }
 
-// Libera chrome.storage.session para os content scripts (cache do resumo da IA)
-try {
-  if (chrome.storage && chrome.storage.session && chrome.storage.session.setAccessLevel) {
-    chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }).catch(function () {});
-  }
-} catch (e) {}
-
 // Garante que o total exista
 async function iniciarTotal() {
   try {
@@ -110,20 +101,6 @@ async function iniciarTotal() {
     }
   } catch (e) {}
 }
-
-// Regras de rede que casaram (só funciona em extensão sem compactação)
-try {
-  if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.onRuleMatchedDebug) {
-    chrome.declarativeNetRequest.onRuleMatchedDebug.addListener(function (info) {
-      try {
-        if (info && info.request && info.request.tabId > 0 &&
-            REGRAS_POPUP.indexOf(info.rule.ruleId) !== -1) {
-          enfileirar(function () { return registrar(info.request.tabId); });
-        }
-      } catch (e) {}
-    });
-  }
-} catch (e) {}
 
 // Aviso do content script: um modal foi removido do DOM
 try {
@@ -167,20 +144,35 @@ function garantirLeitura(tabId, url) {
 var HOSTS_SITES = /(^|\.)(uol\.com\.br|globo\.com|nytimes\.com)$/;
 
 // Páginas entregues por Service Worker não recebem o cabeçalho CSP da regra de rede.
-// Então, sempre que uma aba desses sites carrega, apaga o Service Worker (e o cache dele) daquela origem:
-// a próxima navegação vem da rede e a trava de scripts funciona.
-var origensLimpas = {};
-function limparServiceWorker(url) {
+// sem-sw.js já impede a página de registrar Service Workers novos; então basta apagar os antigos
+// (e o cache deles) uma única vez por origem em cada sessão do navegador. As origens já limpas ficam em
+// chrome.storage.session (o service worker da extensão dorme e a memória zera); o Set cobre as chamadas
+// simultâneas, que chegam antes de a gravação terminar.
+var limpezaEmAndamento = new Set();
+async function limparServiceWorker(url) {
+  var origem = '';
+  var dono = false; // só quem marcou a origem como em andamento a desmarca
   try {
     if (!chrome.browsingData || !url) return;
     var u = new URL(url);
     if (!HOSTS_SITES.test(u.hostname)) return;
-    var origem = u.origin;
-    var agora = Date.now();
-    if (origensLimpas[origem] && agora - origensLimpas[origem] < 60000) return; // no máximo 1x por minuto por origem
-    origensLimpas[origem] = agora;
-    chrome.browsingData.remove({ origins: [origem] }, { serviceWorkers: true, cacheStorage: true }).catch(function () {});
+    origem = u.origin;
+    if (limpezaEmAndamento.has(origem)) return;
+    limpezaEmAndamento.add(origem);
+    dono = true;
+    // uma chave por origem: gravações de origens diferentes não se sobrescrevem
+    var chave = 'sw-limpa:' + origem;
+    var s = await chrome.storage.session.get(chave);
+    if (s[chave]) return;
+    var marca = {};
+    marca[chave] = true;
+    await chrome.storage.session.set(marca);
+    await chrome.browsingData.remove({ origins: [origem] }, { serviceWorkers: true, cacheStorage: true });
   } catch (e) {}
+  finally {
+    // origem já gravada em storage.session: não precisa mais do marcador em memória
+    if (dono) limpezaEmAndamento.delete(origem);
+  }
 }
 
 // Navegação nova na aba: zera a contagem (só quando há info.url)
@@ -188,12 +180,10 @@ try {
   chrome.tabs.onUpdated.addListener(function (tabId, info, tab) {
     try {
       if (info && info.status === 'complete') {
-        limparServiceWorker(tab && tab.url);
         garantirLeitura(tabId, tab && tab.url);
       }
       if (info && info.status === 'loading' && info.url) {
         limparServiceWorker(info.url);
-        if (ehMateria(info.url)) aquecerIA();
         enfileirar(async function () {
           try {
             await chrome.storage.session.remove(chaveAba(tabId));
@@ -217,7 +207,6 @@ try {
 try {
   chrome.runtime.onInstalled.addListener(function () {
     iniciarTotal().catch(function () {});
-    aquecerIA();
     try {
       var origens = ['https://www.globo.com', 'https://g1.globo.com', 'https://ge.globo.com', 'https://oglobo.globo.com',
         'https://gshow.globo.com', 'https://revistaquem.globo.com', 'https://revistamonet.globo.com', 'https://valor.globo.com',
@@ -227,162 +216,5 @@ try {
   });
   chrome.runtime.onStartup.addListener(function () {
     iniciarTotal().catch(function () {});
-    aquecerIA();
-  });
-} catch (e) {}
-
-// ---------- Resumo pela IA do Chrome ----------
-// Roda na própria página (world MAIN), injetado por aqui: no contexto isolado do content script
-// a primeira sessão de IA demora de 16 a 30 s; na página, milissegundos. A injeção da extensão
-// ignora o CSP script-src 'none' da página. Esta função é serializada: não pode usar nada de fora.
-function resumirNaPagina(texto, n) {
-  return (async function () {
-    function pareceCortugues(t) {
-      var pt = (t.match(/\b(que|para|com|uma|não|dos|das|pelo|pela|mais|também|governo|eleição|eleições|segundo|sobre|entre)\b/gi) || []).length;
-      var en = (t.match(/\b(the|and|with|that|for|from|voters|election|will|have|has|are|were)\b/gi) || []).length;
-      return pt >= 2 && pt >= en;
-    }
-    function postar(estado, txt) {
-      try { window.postMessage({ silencio: 'resumo-parcial', estado: estado || '', texto: txt || '' }, '*'); } catch (e) {}
-    }
-    if (typeof LanguageModel === 'undefined') return { estado: 'unavailable' };
-    var disp;
-    postar('Verificando a IA…', '');
-    // idioma de saída declarado (ver ia.js): o Chrome só aceita [de, en, es, fr, ja]
-    var OPCOES_IA = { expectedOutputs: [{ type: 'text', languages: ['es'] }] };
-    try { disp = await LanguageModel.availability(OPCOES_IA); } catch (e) { return { estado: 'unavailable' }; }
-    if (disp !== 'available') return { estado: disp };
-
-    var sessao = null;
-    var timer = null;
-    try {
-      var limite = new Promise(function (_, rejeitar) {
-        timer = setTimeout(function () { rejeitar(new Error('timeout')); }, 60000);
-      });
-      postar('Abrindo a sessão de IA…', '');
-      sessao = await LanguageModel.create({
-        expectedOutputs: OPCOES_IA.expectedOutputs,
-        initialPrompts: [{
-          role: 'system',
-          content: 'Você resume notícias em português do Brasil. Responda SOMENTE com tópicos curtos, uma frase cada, ' +
-            'um por linha, começando com "- ". Use apenas informações do texto; não invente nem opine.'
-        }]
-      });
-      async function ler(pergunta) {
-        if (typeof sessao.promptStreaming !== 'function') {
-          var r0 = await sessao.prompt(pergunta);
-          postar('', r0);
-          return r0;
-        }
-        var acc = '';
-        var leitor = sessao.promptStreaming(pergunta).getReader();
-        while (true) {
-          var r = await leitor.read();
-          if (r.done) break;
-          var v = typeof r.value === 'string' ? r.value : '';
-          acc = (v.length >= acc.length && v.indexOf(acc) === 0) ? v : acc + v;
-          postar('', acc);
-        }
-        return acc;
-      }
-      var pergunta = 'Resuma esta notícia em português do Brasil:\n\n' + texto +
-        '\n\nEscreva os ' + n + ' tópicos em português do Brasil, mesmo que o texto esteja em outro idioma.';
-      postar('Resumindo…', '');
-      var resposta = await Promise.race([ler(pergunta), limite]);
-      if (!pareceCortugues(resposta)) {
-        postar('Traduzindo…', '');
-        var denovo = await Promise.race([ler('Reescreva os tópicos acima em português do Brasil, no mesmo formato ("- " no início de cada linha), sem comentários.'), limite]);
-        if (denovo && denovo.trim()) resposta = denovo;
-      }
-      return { estado: 'ok', texto: resposta };
-    } catch (e) {
-      return { estado: (e && e.message === 'timeout') ? 'timeout' : 'erro', erro: String(e) };
-    } finally {
-      if (timer) clearTimeout(timer);
-      try { if (sessao) sessao.destroy(); } catch (e2) {}
-    }
-  })();
-}
-
-// Documento offscreen com a sessão de IA permanente (ia.html)
-var criandoOffscreen = null;
-async function garantirOffscreen() {
-  if (!chrome.offscreen) return false;
-  try {
-    if (chrome.offscreen.hasDocument && await chrome.offscreen.hasDocument()) return true;
-  } catch (e) {}
-  if (!criandoOffscreen) {
-    criandoOffscreen = chrome.offscreen.createDocument({
-      url: 'ia.html',
-      reasons: ['WORKERS'],
-      justification: 'Resumo de matérias com a IA embutida do Chrome, numa sessão permanente'
-    }).then(function () { return true; }, function (e) { return /exist|already/i.test(String(e)); })
-      .finally(function () { criandoOffscreen = null; });
-  }
-  return criandoOffscreen;
-}
-
-// Aquece a IA (cria o offscreen e a sessão base) fora do caminho crítico
-function aquecerIA() {
-  garantirOffscreen().then(function (ok) {
-    if (!ok) return;
-    try { var p = chrome.runtime.sendMessage({ tipo: 'ia-aquecer' }); if (p && p.catch) p.catch(function () {}); } catch (e) {}
-  }).catch(function () {});
-}
-
-// Caminho de reserva: roda na própria página (main world)
-function resumirNoMainWorld(tabId, texto, n) {
-  return chrome.scripting.executeScript({
-    target: { tabId: tabId },
-    world: 'MAIN',
-    func: resumirNaPagina,
-    args: [String(texto || ''), Number(n) || 5]
-  }).then(function (res) {
-    return res && res[0] && res[0].result ? res[0].result : { estado: 'erro' };
-  });
-}
-
-try {
-  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-    if (!msg) return;
-    // tópicos parciais vindos do offscreen: repassa para a aba
-    if (msg.tipo === 'resumo-parcial' && msg.tabId > 0 && !(sender && sender.tab)) {
-      try { var p = chrome.tabs.sendMessage(msg.tabId, msg); if (p && p.catch) p.catch(function () {}); } catch (e) {}
-      return;
-    }
-    if (msg.tipo !== 'resumir' || !sender || !sender.tab || !(sender.tab.id > 0)) return;
-    var tabId = sender.tab.id;
-    (async function () {
-      try {
-        if (await garantirOffscreen()) {
-          var r = await chrome.runtime.sendMessage({ tipo: 'ia-resumir', texto: String(msg.texto || ''), n: Number(msg.n) || 5, tabId: tabId });
-          if (r && r.estado && r.estado !== 'unavailable-offscreen' && r.estado !== 'erro') return r;
-        }
-      } catch (e) {}
-      return resumirNoMainWorld(tabId, msg.texto, msg.n);
-    })().then(sendResponse, function (e) { sendResponse({ estado: 'erro', erro: String(e) }); });
-    return true; // resposta assíncrona
-  });
-} catch (e) {}
-
-// (antigo caminho direto, mantido só como referência do fallback)
-try {
-  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-    if (!msg || msg.tipo !== '__nunca__' || !sender || !sender.tab || !(sender.tab.id > 0)) return;
-    try {
-      chrome.scripting.executeScript({
-        target: { tabId: sender.tab.id },
-        world: 'MAIN',
-        func: resumirNaPagina,
-        args: [String(msg.texto || ''), Number(msg.n) || 5]
-      }).then(function (res) {
-        sendResponse(res && res[0] && res[0].result ? res[0].result : { estado: 'erro' });
-      }).catch(function (e) {
-        sendResponse({ estado: 'erro', erro: String(e) });
-      });
-    } catch (e) {
-      sendResponse({ estado: 'erro', erro: String(e) });
-    }
-    return true; // resposta assíncrona
   });
 } catch (e) {}

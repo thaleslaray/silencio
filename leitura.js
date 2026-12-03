@@ -7,10 +7,6 @@
   var TAM_MIN = 15;
   var TAM_MAX = 30;
   var TAM_PADRAO = 20;
-  // limites do resumo (declarados aqui em cima: iniciar() roda antes do fim do arquivo)
-  var RESUMO_MAX_CHARS = 6000;
-  var RESUMO_MIN_CHARS = 400;
-  var RESUMO_TIMEOUT_MS = 60000;
 
   // Remove o <style> que escondia a página original
   function revelar() {
@@ -107,20 +103,38 @@
   // Remove do body tudo que não for da leitura, e <script> novos do head, por 2 minutos
   function vigiarIntrusos() {
     function ehNosso(el) {
-      return el.nodeType === 1 && /(^|\s)leitura-(barra|layout|coluna|aviso)(\s|$)/.test(el.className || '');
+      return el.nodeType === 1 && /(^|\s)leitura-(barra|coluna|aviso)(\s|$)/.test(el.className || '');
     }
+    // Devolve true se removeu alguma coisa
     function limparIntrusos() {
+      var removeu = false;
       try {
         var filhos = Array.prototype.slice.call(document.body.children);
-        for (var i = 0; i < filhos.length; i++) if (!ehNosso(filhos[i])) filhos[i].remove();
+        for (var i = 0; i < filhos.length; i++) if (!ehNosso(filhos[i])) { filhos[i].remove(); removeu = true; }
         var scripts = document.head.querySelectorAll('script');
-        for (var j = 0; j < scripts.length; j++) scripts[j].remove();
-        if (document.body.className) document.body.removeAttribute('class');
-        if (document.body.getAttribute('style')) document.body.removeAttribute('style');
+        for (var j = 0; j < scripts.length; j++) { scripts[j].remove(); removeu = true; }
+        if (document.body.className) { document.body.removeAttribute('class'); removeu = true; }
+        if (document.body.getAttribute('style')) { document.body.removeAttribute('style'); removeu = true; }
       } catch (e) {}
+      return removeu;
     }
     try {
-      var obs = new MutationObserver(limparIntrusos);
+      var agendado = false;
+      var inicioJanela = 0;
+      var limpezasNaJanela = 0;
+      var obs = new MutationObserver(function () {
+        if (agendado) return;
+        agendado = true;
+        requestAnimationFrame(function () {
+          agendado = false;
+          if (!limparIntrusos()) return;
+          // freio: mais de 30 limpezas com remoção em 1 s = briga com a página; desiste da vigilância
+          var agora = Date.now();
+          if (agora - inicioJanela > 1000) { inicioJanela = agora; limpezasNaJanela = 0; }
+          limpezasNaJanela++;
+          if (limpezasNaJanela > 30) { try { obs.disconnect(); } catch (e) {} }
+        });
+      });
       obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
       setTimeout(function () { try { obs.disconnect(); } catch (e) {} }, 120000);
       limparIntrusos();
@@ -417,11 +431,31 @@
         img.src = bl.src;
         img.alt = bl.alt;
         img.loading = 'lazy';
-        fig.appendChild(img);
+        // miniatura maior que falhou: volta uma vez para a original (addEventListener: a página está sob CSP script-src 'none')
+        if (bl.srcAlt) {
+          img.addEventListener('error', function () {
+            var alvo = this;
+            var alt = alvo.getAttribute('data-alt');
+            if (alt) { alvo.removeAttribute('data-alt'); alvo.src = alt; }
+          });
+          img.setAttribute('data-alt', bl.srcAlt);
+        }
+        if (bl.video) {
+          // vídeo precisa de script: a miniatura leva à página original
+          fig.className = 'leitura-video';
+          var linkVideo = criar('a', 'leitura-video-link');
+          linkVideo.href = urlOriginal;
+          linkVideo.title = 'Assistir na página original';
+          linkVideo.appendChild(img);
+          fig.appendChild(linkVideo);
+        } else {
+          fig.appendChild(img);
+        }
         // a legenda costuma já trazer o crédito no texto; não repete
         var legenda = (bl.legenda && bl.credito && bl.legenda.indexOf(bl.credito) !== -1)
           ? bl.legenda
           : [bl.legenda, bl.credito].filter(Boolean).join(' — ');
+        if (bl.video) legenda = (legenda ? legenda + ' ' : '') + 'Vídeo — assista na página original.';
         if (legenda) fig.appendChild(criar('figcaption', '', legenda));
         corpo.appendChild(fig);
       } else if (bl.tipo === 'ul' || bl.tipo === 'ol') {
@@ -465,281 +499,7 @@
     // Vigia: scripts que já estavam rodando podem injetar barras, banners e <script> depois da troca; some com tudo
     vigiarIntrusos();
 
-    // layout: resumo da IA ao lado da coluna
-    var layout = criar('div', 'leitura-layout');
-    var resumo = criar('aside', 'leitura-resumo');
-    var h2 = criar('h2', '', 'Resumo ');
-    h2.appendChild(criar('small', '', 'IA do Chrome, no seu computador'));
-    resumo.appendChild(h2);
-    resumo.appendChild(criar('p', 'leitura-resumo-estado esperando', 'Resumindo…'));
-    layout.appendChild(resumo);
-    layout.appendChild(coluna);
     document.body.appendChild(barra);
-    document.body.appendChild(layout);
-
-    // nunca pode quebrar a montagem
-    try {
-      var pr = resumir(d, resumo);
-      if (pr && typeof pr.catch === 'function') {
-        pr.catch(function () {
-          try { estadoResumo(resumo, 'Não consegui resumir esta matéria.'); } catch (e) {}
-        });
-      }
-    } catch (e) {
-      try { estadoResumo(resumo, 'Não consegui resumir esta matéria.'); } catch (e2) {}
-    }
-  }
-
-  // ---------- resumo com a IA do Chrome (Gemini Nano, API LanguageModel) ----------
-
-  // Troca tudo que está abaixo do <h2> do aside; devolve o <p> de estado
-  function estadoResumo(resumo, texto, esperando) {
-    while (resumo.children.length > 1) resumo.removeChild(resumo.lastChild);
-    var p = criar('p', 'leitura-resumo-estado' + (esperando ? ' esperando' : ''), texto);
-    resumo.appendChild(p);
-    return p;
-  }
-
-  function htmlParaTexto(html) {
-    var tmp = document.createElement('div');
-    tmp.innerHTML = html || '';
-    return (tmp.textContent || '').replace(/\s+/g, ' ').trim();
-  }
-
-  // Título, subtítulo e blocos de texto (sem meta, nota e figura), separados por linha em branco
-  function textoParaResumo(d) {
-    var partes = [];
-    if (d.titulo) partes.push(d.titulo);
-    if (d.subtitulo) partes.push(d.subtitulo);
-    var blocos = d.blocos || [];
-    for (var i = 0; i < blocos.length; i++) {
-      var b = blocos[i];
-      var t = '';
-      if (b.tipo === 'p' || b.tipo === 'h2' || b.tipo === 'h3' || b.tipo === 'blockquote') {
-        t = htmlParaTexto(b.html);
-        if (t) partes.push(t);
-      } else if ((b.tipo === 'ul' || b.tipo === 'ol') && b.itens) {
-        for (var j = 0; j < b.itens.length; j++) {
-          t = htmlParaTexto(b.itens[j]);
-          if (t) partes.push(t);
-        }
-      }
-    }
-    return partes.join('\n\n');
-  }
-
-  function chaveResumo() {
-    var u;
-    try {
-      u = new URL(location.href);
-      u.hash = '';
-      u.searchParams.delete('original');
-      return 'resumo:' + u.href;
-    } catch (e) {
-      return 'resumo:' + location.href.replace(/#.*$/, '');
-    }
-  }
-
-  async function lerCache(chave) {
-    try {
-      if (!chrome.storage || !chrome.storage.session) return null;
-      var r = await chrome.storage.session.get(chave);
-      var v = r && r[chave];
-      if (v && Array.isArray(v.itens) && v.itens.length) return v;
-    } catch (e) {}
-    return null;
-  }
-
-  async function gravarCache(chave, valor) {
-    try {
-      if (!chrome.storage || !chrome.storage.session) return;
-      var o = {};
-      o[chave] = valor;
-      await chrome.storage.session.set(o);
-    } catch (e) {}
-  }
-
-  // parcial = ainda está chegando (streaming): mostra o que já saiu e um "Resumindo…" no lugar do rodapé
-  function mostrarResumo(resumo, itens, cortou, parcial) {
-    while (resumo.children.length > 1) resumo.removeChild(resumo.lastChild);
-    var ul = document.createElement('ul');
-    for (var i = 0; i < itens.length; i++) ul.appendChild(criar('li', '', itens[i]));
-    resumo.appendChild(ul);
-    if (parcial) {
-      resumo.appendChild(criar('p', 'leitura-resumo-estado esperando', 'Resumindo…'));
-      return;
-    }
-    resumo.appendChild(criar('p', 'leitura-resumo-rodape',
-      'Resumo feito pela IA do Chrome, no seu computador. Pode errar detalhes.' +
-      (cortou ? ' Só o começo da matéria foi considerado.' : '')));
-  }
-
-  function parseItens(resposta, n) {
-    var linhas = String(resposta || '').split(/\r?\n/);
-    var itens = [];
-    for (var i = 0; i < linhas.length; i++) {
-      var t = linhas[i].replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/, '').trim();
-      if (t) itens.push(t);
-    }
-    return itens.slice(0, n);
-  }
-
-  // Lê a resposta em streaming; chama aoParcial com o texto acumulado a cada pedaço
-  async function lerStreaming(sessao, pergunta, aoParcial) {
-    if (typeof sessao.promptStreaming !== 'function') return sessao.prompt(pergunta);
-    var acumulado = '';
-    var fluxo = sessao.promptStreaming(pergunta);
-    var leitor = fluxo.getReader();
-    while (true) {
-      var r = await leitor.read();
-      if (r.done) break;
-      var pedaco = typeof r.value === 'string' ? r.value : '';
-      // versões antigas mandam o texto inteiro a cada pedaço; novas mandam só o delta
-      acumulado = pedaco.length >= acumulado.length && pedaco.indexOf(acumulado) === 0 ? pedaco : acumulado + pedaco;
-      try { aoParcial(acumulado); } catch (e) {}
-    }
-    return acumulado;
-  }
-
-  // Heurística: tem palavras comuns do português e não está dominado por palavras comuns do inglês
-  function pareceCortugues(t) {
-    var pt = (t.match(/\b(que|para|com|uma|não|dos|das|pelo|pela|mais|também|governo|eleição|eleições|segundo|sobre|entre)\b/gi) || []).length;
-    var en = (t.match(/\b(the|and|with|that|for|from|voters|election|will|have|has|are|were)\b/gi) || []).length;
-    return pt >= 2 && pt >= en;
-  }
-
-  async function resumir(d, resumo) {
-    var texto = textoParaResumo(d);
-    var cortou = false;
-    if (texto.length > RESUMO_MAX_CHARS) {
-      texto = texto.slice(0, RESUMO_MAX_CHARS);
-      cortou = true;
-    }
-    if (texto.length < RESUMO_MIN_CHARS) {
-      estadoResumo(resumo, 'Texto curto demais pra resumir.');
-      return;
-    }
-
-    var chave = chaveResumo();
-    var guardado = await lerCache(chave);
-    if (guardado) {
-      mostrarResumo(resumo, guardado.itens, !!guardado.cortou);
-      return;
-    }
-
-    if (typeof LanguageModel === 'undefined') {
-      estadoResumo(resumo, 'A IA embutida do Chrome não está disponível neste navegador.');
-      return;
-    }
-
-    var n = texto.length < 1500 ? 3 : 5;
-
-    // A IA roda na PRÓPRIA página (main world), injetada pelo service worker: no contexto isolado do
-    // content script a primeira sessão demora de 16 a 30 s; na página, milissegundos.
-    async function gerar(baixando) {
-      var recebeuAlgo = false;
-      var avisoLento = setTimeout(function () {
-        if (!recebeuAlgo) estadoResumo(resumo, 'Carregando a IA do Chrome… na primeira vez pode levar alguns segundos', true);
-      }, 4000);
-
-      // tópicos parciais chegam por postMessage da página
-      function aoMensagem(ev) {
-        try {
-          if (ev.source !== window || !ev.data || ev.data.silencio !== 'resumo-parcial') return;
-          recebeuAlgo = true;
-          var prontos = parseItens(ev.data.texto, n);
-          if (prontos.length) mostrarResumo(resumo, prontos, cortou, true);
-          else if (ev.data.estado) estadoResumo(resumo, ev.data.estado, true);
-        } catch (e) {}
-      }
-      window.addEventListener('message', aoMensagem);
-      // parciais vindos do offscreen chegam pelo runtime (repassados pelo service worker)
-      function aoRuntime(m) {
-        try {
-          if (!m || m.tipo !== 'resumo-parcial') return;
-          recebeuAlgo = true;
-          var prontos = parseItens(m.texto, n);
-          if (prontos.length) mostrarResumo(resumo, prontos, cortou, true);
-          else if (m.estado) estadoResumo(resumo, m.estado, true);
-        } catch (e) {}
-      }
-      try { chrome.runtime.onMessage.addListener(aoRuntime); } catch (e8) {}
-
-      try {
-        if (baixando) {
-          // o download exige clique do usuário, então fica aqui (uma vez só)
-          estadoResumo(resumo, 'Baixando o modelo…', true);
-          var sDown = await LanguageModel.create({
-            expectedOutputs: [{ type: 'text', languages: ['es'] }],  // idioma declarado, ver ia.js
-            monitor: function (m) {
-              try {
-                m.addEventListener('downloadprogress', function (e) {
-                  try {
-                    if (e && typeof e.loaded === 'number' && isFinite(e.loaded)) {
-                      var pct = Math.round((e.loaded <= 1 ? e.loaded * 100 : e.loaded));
-                      estadoResumo(resumo, 'Baixando o modelo… ' + Math.min(100, pct) + '%');
-                    }
-                  } catch (e2) {}
-                });
-              } catch (e3) {}
-            }
-          });
-          try { sDown.destroy(); } catch (e7) {}
-        }
-
-        // Pedido cedo demais (página ainda carregando) trava o serviço de IA do Chrome por ~25 s;
-        // depois do load, leva milissegundos. Então espera o load + 1 s.
-        await new Promise(function (ok) {
-          var depois = function () { setTimeout(ok, 100); };
-          if (document.readyState === 'complete') depois();
-          else window.addEventListener('load', depois, { once: true });
-        });
-        estadoResumo(resumo, 'Resumindo…', true);
-        var r = await chrome.runtime.sendMessage({ tipo: 'resumir', texto: texto, n: n });
-        if (!r || !r.estado) throw new Error('sem resposta');
-        if (r.estado === 'unavailable') {
-          estadoResumo(resumo, 'A IA embutida do Chrome não está disponível neste computador.');
-          return;
-        }
-        if (r.estado === 'downloadable' || r.estado === 'downloading') {
-          mostrarBotaoDownload();
-          return;
-        }
-        if (r.estado === 'timeout') {
-          estadoResumo(resumo, 'O resumo demorou demais. Tente recarregar a página.');
-          return;
-        }
-        var itens = r.estado === 'ok' ? parseItens(r.texto, n) : [];
-        if (!itens.length) {
-          estadoResumo(resumo, 'Não consegui resumir esta matéria.');
-          return;
-        }
-        mostrarResumo(resumo, itens, cortou);
-        if (r.t && r.t.total_ms) {
-          var rod = resumo.querySelector('.leitura-resumo-rodape');
-          if (rod) rod.textContent += ' (IA: sessão ' + ((r.t.sessao_ms || 0) / 1000).toFixed(1) + ' s · total ' + (r.t.total_ms / 1000).toFixed(1) + ' s)';
-        }
-        gravarCache(chave, { itens: itens, cortou: cortou });
-      } catch (e) {
-        estadoResumo(resumo, 'Não consegui resumir esta matéria.');
-      } finally {
-        clearTimeout(avisoLento);
-        window.removeEventListener('message', aoMensagem);
-        try { chrome.runtime.onMessage.removeListener(aoRuntime); } catch (e9) {}
-      }
-    }
-
-    function mostrarBotaoDownload() {
-      estadoResumo(resumo, 'O modelo de IA do Chrome ainda não foi baixado (uma vez só, alguns minutos).');
-      var botao = criar('button', '', 'Baixar e resumir');
-      botao.type = 'button';
-      botao.addEventListener('click', function () {
-        botao.disabled = true;
-        gerar(true);
-      });
-      resumo.appendChild(botao);
-    }
-
-    await gerar(false);
+    document.body.appendChild(coluna);
   }
 })();

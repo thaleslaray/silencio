@@ -44,28 +44,50 @@ var SITES = (function () {
     // Blocos de texto e figuras, em ordem de documento
     extrair: function (doc, util) {
       var blocos = [];
+      // figuras já emitidas pelo laço dos filhos de um fragmento (evita sair duas vezes pelo laço de nível de artigo)
+      var emitidas = [];
+
+      // Monta um bloco de figura a partir de um <figure class="solar-photo-content">; null se não for foto de matéria
+      function figuraDe(item) {
+        // avatar de autor, enquete e cards de recomendação não são foto da matéria
+        if (item.closest('aside, .poll-embed, .solar-poll-option, .solar-avatar, [class*="recommend"], [class*="related"], [class*="solar-card"]')) return null;
+        var img = item.querySelector('img');
+        var srcset = [];
+        var fontes = item.querySelectorAll('source[srcset]');
+        for (var s = 0; s < fontes.length; s++) srcset.push(fontes[s].getAttribute('srcset') || '');
+        var src = util.melhorImagemSrcset(srcset.join(', ')) || (img ? (img.getAttribute('src') || '') : '');
+        src = util.urlSegura(src);
+        if (!src) return null;
+        var cap = item.querySelector('figcaption');
+        return {
+          tipo: 'figura',
+          src: src,
+          alt: img ? (img.getAttribute('alt') || '') : '',
+          legenda: cap ? (cap.textContent || '').replace(/\s+/g, ' ').trim() : '',
+          credito: (item.getAttribute('credit') || '').trim()
+        };
+      }
+
+      // Há anúncio entre a figura e o fragmento que a contém?
+      function dentroDeAnuncio(el, fragmento) {
+        for (var p = el.parentElement; p && p !== fragmento; p = p.parentElement) {
+          if (ehAds(p)) return true;
+        }
+        return false;
+      }
+
       var itens = doc.querySelectorAll('article .jupiter-paragraph-fragment, article figure.solar-photo-content');
       for (var i = 0; i < itens.length; i++) {
         var item = itens[i];
         if (item.closest('aside')) continue;
 
         if (item.tagName.toLowerCase() === 'figure') {
-          if (item.closest('.jupiter-paragraph-fragment')) continue;
-          var img = item.querySelector('img');
-          var srcset = [];
-          var fontes = item.querySelectorAll('source[srcset]');
-          for (var s = 0; s < fontes.length; s++) srcset.push(fontes[s].getAttribute('srcset') || '');
-          var src = util.melhorImagemSrcset(srcset.join(', ')) || (img ? (img.getAttribute('src') || '') : '');
-          src = util.urlSegura(src);
-          if (!src) continue;
-          var cap = item.querySelector('figcaption');
-          blocos.push({
-            tipo: 'figura',
-            src: src,
-            alt: img ? (img.getAttribute('alt') || '') : '',
-            legenda: cap ? (cap.textContent || '').replace(/\s+/g, ' ').trim() : '',
-            credito: (item.getAttribute('credit') || '').trim()
-          });
+          // figura de dentro de um fragmento: o laço dos filhos já cuidou dela (ou a descartou de propósito)
+          if (emitidas.indexOf(item) !== -1) continue;
+          var frag = item.closest('.jupiter-paragraph-fragment');
+          if (frag && dentroDeAnuncio(item, frag)) continue;
+          var bloco = figuraDe(item);
+          if (bloco) blocos.push(bloco);
           continue;
         }
 
@@ -79,6 +101,17 @@ var SITES = (function () {
           } else if (tag === 'ul' || tag === 'ol') {
             var lista = util.lista(f);
             if (lista) blocos.push(lista);
+          } else {
+            // figura direta ou dentro de um wrapper do fragmento, na posição em que aparece
+            var figs = (tag === 'figure' && f.classList.contains('solar-photo-content'))
+              ? [f]
+              : f.querySelectorAll('figure.solar-photo-content');
+            for (var g = 0; g < figs.length; g++) {
+              if (emitidas.indexOf(figs[g]) !== -1) continue;
+              emitidas.push(figs[g]);
+              var fb = figuraDe(figs[g]);
+              if (fb) blocos.push(fb);
+            }
           }
         }
       }
@@ -132,6 +165,31 @@ var SITES = (function () {
         return { tipo: 'figura', src: src, alt: ref ? (ref.getAttribute('alt') || '') : '', legenda: legenda, credito: '' };
       }
 
+      // Monta um bloco de vídeo (miniatura + título) a partir do contêiner .cxm-block-video; null se não houver miniatura
+      function videoDe(col) {
+        var im = col.querySelector('img.cxm-block-video__thumb') || col.querySelector('.cxm-block-video__placeholder img') || col.querySelector('img[src]');
+        var meta = col.querySelector('meta[itemprop="thumbnailUrl"]');
+        var orig = (im ? im.getAttribute('src') : '') || (meta ? meta.getAttribute('content') : '') || '';
+        orig = util.urlSegura(orig);
+        if (!orig) return null;
+        // a miniatura vem pequena (/x240/); o mesmo caminho em /x720/ existe e fica nítido na coluna de leitura.
+        // Se a maior falhar ao carregar, o leitura.js volta para a original (srcAlt).
+        var grande = orig.replace(/\/x240\/([^\/]+)$/, '/x720/$1');
+        var cap = col.querySelector('.codex-caption');
+        var nome = col.querySelector('meta[itemprop="name"]');
+        var legenda = cap ? (cap.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        if (!legenda && nome) legenda = (nome.getAttribute('content') || '').replace(/\s+/g, ' ').trim();
+        return {
+          tipo: 'figura',
+          video: true,
+          src: grande,
+          srcAlt: grande !== orig ? orig : '',
+          alt: im ? (im.getAttribute('alt') || '') : legenda,
+          legenda: legenda,
+          credito: ''
+        };
+      }
+
       // Foto de capa: no O Globo fica fora do <article>, em section.content--header
       var capa = figuraDe(doc.querySelector('.content--header figure.content-featured-figure, figure.content-featured-figure'));
       if (capa) blocos.push(capa);
@@ -142,9 +200,16 @@ var SITES = (function () {
         var cl = col.classList;
         // coluna aninhada em outra: o pai já cuida
         if (col.parentElement && col.parentElement.closest('.mc-column')) continue;
-        // relacionados e vídeo/podcast (precisam de script)
+        // relacionados (precisam de script)
         if (cl.contains('mc-side-item__container')) continue;
-        if (cl.contains('content-media') || col.querySelector('.cxm-block-video')) continue;
+        // vídeo: o player precisa de script, então fica só a miniatura, que leva à página original
+        if (cl.contains('cxm-block-video') || col.querySelector('.cxm-block-video')) {
+          var vid = videoDe(col);
+          if (vid) blocos.push(vid);
+          continue;
+        }
+        // podcast e outras mídias com player (precisam de script)
+        if (cl.contains('content-media') && !cl.contains('content-media__container')) continue;
 
         if (!cl.contains('content-media__container')) {
           // texto, intertítulo, lista ou citação; uma coluna pode misturar vários (ex.: lista + h2 dentro de content-text)
@@ -204,11 +269,34 @@ var SITES = (function () {
     extrair: function (doc, util) {
       var blocos = [];
 
+      // Vídeo curto (VideoBlock): sem <img>, a imagem é o atributo poster do <video>. Marca video:true.
+      function videoPoster(fig) {
+        var v = fig.querySelector('video[poster]');
+        if (!v) return null;
+        var src = util.urlSegura(v.getAttribute('poster') || '');
+        if (!src) return null;
+        // o figcaption do vídeo traz rótulos escondidos ("Credit", "Credit...") junto do texto; fica só o texto visível
+        var partes = [];
+        var cap = fig.querySelector('figcaption');
+        if (cap) {
+          var spans = cap.querySelectorAll('span');
+          for (var i = 0; i < spans.length; i++) {
+            var sp = spans[i];
+            if (sp.querySelector('span')) continue;  // só as folhas
+            if (/accessibilityLabel/.test(sp.getAttribute('class') || '')) continue;
+            var t = (sp.textContent || '').replace(/\s+/g, ' ').trim();
+            if (t && !/^(Credit|Video)$/i.test(t)) partes.push(t);
+          }
+          if (!spans.length) partes.push((cap.textContent || '').replace(/\s+/g, ' ').trim());
+        }
+        return { tipo: 'figura', video: true, src: src, alt: v.getAttribute('aria-label') || '', legenda: partes.join(' — '), credito: '' };
+      }
+
       // Monta um bloco de figura a partir de um <figure> do NYT (img com srcset "URL 600w, URL 1024w, …")
       function figuraDe(fig, seletorLegenda) {
         if (!fig) return null;
         var img = fig.querySelector('img[srcset]') || fig.querySelector('img[src]') || fig.querySelector('img');
-        if (!img) return null;
+        if (!img) return videoPoster(fig);
         var src = util.melhorImagemSrcset(img.getAttribute('srcset') || '') || img.getAttribute('src') || '';
         src = util.urlSegura(src);
         if (!src) return null;
@@ -295,7 +383,8 @@ var SITES = (function () {
         for (var k = 0; k < colunas.length; k++) {
           var col = colunas[k];
           var tid = col.getAttribute('data-testid') || '';
-          if (tid.indexOf('companionColumn-') !== 0) continue;  // Dropzone (anúncio), InteractiveBlock, Optimistic/Gateway: ignora
+          // texto e fotos (companionColumn) e vídeos curtos (VideoBlock); Dropzone (anúncio), InteractiveBlock, Optimistic/Gateway: ignora
+          if (tid.indexOf('companionColumn-') !== 0 && tid.indexOf('VideoBlock-') !== 0) continue;
           var itens = col.querySelectorAll('p, h2, h3, ul, ol, blockquote, figure');
           for (var j = 0; j < itens.length; j++) {
             var it = itens[j];
@@ -379,14 +468,42 @@ var SITES = (function () {
         };
       }
 
+      // Galeria de fotos (div.js-gallery-widget). No HTML do servidor só vem a foto de abertura (figure.gallery-widget-pre,
+      // com data-src); o carrossel (ol.gallery-widget-carousel__list) é preenchido por script. Pegamos tudo o que existir.
+      function galeriaDe(raiz) {
+        var fotos = [];
+        var lis = raiz.querySelectorAll('.gallery-widget-carousel__list li');
+        for (var n = 0; n < lis.length; n++) {
+          var fl = figuraDe(lis[n]);
+          if (fl) fotos.push(fl);
+        }
+        if (!fotos.length) {
+          var capa = figuraDe(raiz.querySelector('figure.gallery-widget-pre') || raiz.querySelector('figure'));
+          if (capa) fotos.push(capa);
+        }
+        return fotos;
+      }
+
       var corpo = doc.querySelector('.c-news__body');
       if (!corpo) return blocos;
+      var srcsVistos = {};
       var filhos = corpo.children;
       for (var i = 0; i < filhos.length; i++) {
         var el = filhos[i];
         var tag = el.tagName.toLowerCase();
         var cls = el.className || '';
-        if (/c-advertising|player_dynad|widget-twitter|widget-spotify|widget-infographic|js-gallery-widget|rs_skip/.test(cls)) continue;
+        // galeria: o próprio elemento ou o wrapper (div sem classe) que a contém; sem repetir foto
+        var gal = /js-gallery-widget/.test(cls) ? el : (tag === 'div' ? el.querySelector('.js-gallery-widget') : null);
+        if (gal) {
+          var fotos = galeriaDe(gal);
+          for (var gi = 0; gi < fotos.length; gi++) {
+            if (srcsVistos[fotos[gi].src]) continue;
+            srcsVistos[fotos[gi].src] = true;
+            blocos.push(fotos[gi]);
+          }
+          continue;
+        }
+        if (/c-advertising|player_dynad|widget-twitter|widget-spotify|widget-infographic|rs_skip/.test(cls)) continue;
         if (tag === 'p' || tag === 'h2' || tag === 'h3' || tag === 'blockquote') {
           if (util.temTexto(el)) blocos.push({ tipo: tag, html: util.sanitizar(el) });
         } else if (tag === 'ul' || tag === 'ol') {
@@ -394,13 +511,13 @@ var SITES = (function () {
           if (lst) blocos.push(lst);
         } else if (tag === 'figure') {
           var f1 = figuraDe(el);
-          if (f1) blocos.push(f1);
+          if (f1) { srcsVistos[f1.src] = true; blocos.push(f1); }
         } else if (tag === 'div') {
           // contêineres de imagem (div.widget-image > figure) e wrappers sem classe
           var fig = el.querySelector('figure');
-          if (fig && !/gallery/.test(cls) && !el.querySelector('.js-gallery-widget')) {
+          if (fig) {
             var f2 = figuraDe(fig);
-            if (f2) blocos.push(f2);
+            if (f2) { srcsVistos[f2.src] = true; blocos.push(f2); }
           }
         }
       }

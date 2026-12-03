@@ -2,7 +2,7 @@
 
 Este arquivo explica como a extensão funciona por dentro. Se você só quer instalar e usar, leia o [README](README.md).
 
-Extensão do Chrome (Manifest V3) que abre as matérias do **UOL**, da **Folha de S.Paulo**, do **grupo Globo** (globo.com, g1, ge, O Globo, gshow etc.) e do **New York Times** em um modo leitura, estilo Leitor do Safari: só o texto, sem scripts, anúncios, popups nem paywall, com um resumo em português feito pela IA embutida do Chrome.
+Extensão do Chrome (Manifest V3) que abre as matérias do **UOL**, da **Folha de S.Paulo**, do **grupo Globo** (globo.com, g1, ge, O Globo, gshow etc.) e do **New York Times** em um modo leitura, estilo Leitor do Safari: só o texto, sem scripts, anúncios, popups nem paywall.
 
 ## Sites cobertos
 
@@ -29,17 +29,11 @@ Dois detalhes de robustez: (a) os portais registram **Service Workers** (`sw.js`
 
 O texto da matéria já vem completo no HTML do servidor (no NYT, só o trecho liberado a quem não assina); a extensão só tira o que está em volta.
 
-## Resumo com a IA do Chrome
+## Fotos, galerias e vídeos
 
-No modo leitura, à esquerda do texto (acima dele, em telas estreitas), aparece um quadro **Resumo** com 3 a 5 tópicos da matéria, sempre em português do Brasil, gerados pela IA embutida do Chrome (Gemini Nano, API `LanguageModel`).
-
-- **Roda no seu computador.** O texto da matéria é processado localmente pelo modelo do Chrome; nada é enviado para fora. O resumo fica guardado só durante a sessão do navegador (`chrome.storage.session`), para não gerar de novo ao recarregar.
-- **Rápido porque a sessão de IA é permanente.** Criar uma sessão do modelo dentro de uma página recém-aberta leva de 16 a 30 segundos no Chrome (medido no Chrome 156). Por isso a extensão mantém **uma sessão base viva num documento offscreen** (`ia.html` + `ia.js`), aquecida na instalação, ao abrir o Chrome e quando uma matéria começa a carregar; cada resumo só clona essa sessão. Os tópicos chegam em streaming, pelo service worker: o primeiro em menos de 1 segundo, o resumo inteiro em 2 a 4 segundos. Se o documento offscreen não tiver acesso à IA, o resumo roda na própria página (world `MAIN`), injetado pelo service worker.
-- **Idioma declarado.** A API `LanguageModel` pede um idioma de saída e só aceita `de`, `en`, `es`, `fr` e `ja`. A extensão declara `es` (o mais próximo do português) em `availability()` e `create()` e pede português no prompt; testado no Chrome 156, a resposta sai em português com matéria em pt e em en.
-- **Sempre em português.** O pedido reforça o idioma no começo e no fim do prompt; se a resposta vier em outro idioma, a extensão manda reescrever em português na mesma sessão ("Traduzindo…"). O rodapé do quadro mostra os tempos medidos.
-- **Requisitos** (os do próprio Chrome para a IA embutida): Chrome 138 ou mais novo; macOS 13+, Windows 10+ ou Linux; pelo menos 22 GB livres no disco do perfil do Chrome; 16 GB de RAM, ou uma GPU com mais de 4 GB de memória de vídeo.
-- **Baixa o modelo uma vez.** Se o modelo ainda não estiver no computador, o quadro mostra o botão **Baixar e resumir**. O download (alguns minutos) só começa quando você clica; depois disso o resumo é gerado sozinho em cada matéria.
-- **Pode errar.** É um modelo pequeno: confira detalhes (nomes, números, datas) no texto. Só os primeiros 6.000 caracteres da matéria são considerados, e matérias muito curtas (menos de 400 caracteres) não são resumidas. Se a IA não estiver disponível, o quadro avisa o motivo.
+- **Vídeos** (Globo e NYT): como o player precisa de script, a leitura mostra só a miniatura do vídeo, com o selo "▶ Vídeo", e a legenda termina com "Vídeo — assista na página original." A miniatura leva à página original. Na Globo, a miniatura que vem no HTML é pequena (`/x240/`); a leitura pede a versão `/x720/` do mesmo endereço e, se ela não carregar, volta para a original. Podcasts embutidos da Globo e players de áudio continuam ignorados. No UOL, os vídeos que aparecem na página ficam em `aside` (fora do corpo) e por isso não entram.
+- **Galerias da Folha** (`js-gallery-widget`): o HTML do servidor só traz a foto de abertura da galeria; as demais são montadas por script e não existem na página sem script. A leitura mostra essa foto, com o título da galeria como legenda, e não repete foto já exibida. Outros widgets (Twitter, Spotify, infográfico, anúncios) continuam ignorados.
+- **UOL**: fotos dentro de um bloco de texto (`.jupiter-paragraph-fragment`) saem na posição em que aparecem. Avatares, enquetes e cards de recomendação são ignorados.
 
 ## Contador no ícone
 
@@ -49,7 +43,7 @@ O ícone da extensão na barra do Chrome mostra o que foi removido:
 - **Verde com número**: quantos anúncios e popups foram removidos nesta aba. Nas matérias, conta os espaços de anúncio da página original mais o paywall, quando a matéria é exclusiva para assinantes (na Globo: `glb-ad` e contêineres do tag manager, mais o script de paywall). Fora das matérias, contam o paywall do Piano, o Offerwall do Google e o script de paywall da Globo; as requisições secundárias (`experience.tinypass.com`, iframe de checkout e domínios de anúncio) não entram na conta.
 - **Passar o mouse** sobre o ícone mostra o total acumulado desde a instalação.
 
-A contagem da aba volta a zero quando você navega para outra página. O contador de regras de rede só funciona com a extensão instalada sem compactação (modo desenvolvedor).
+A contagem da aba volta a zero quando você navega para outra página. A contagem vem só dos scripts da própria extensão nas páginas (popups e anúncios removidos); as regras de rede não entram na conta.
 
 ## Homes
 
@@ -61,7 +55,7 @@ A contagem da aba volta a zero quando você navega para outra página. O contado
 
 - **Matérias** (`/AAAA/MM/DD/<secao>/<slug>.html`) e **blogs ao vivo** (`/live/AAAA/MM/DD/<secao>/<slug>`) abrem em modo leitura, com a trava de scripts. Nos blogs ao vivo, cada post vira um trecho com título, autor e hora, separado por uma linha.
 - Sem assinatura, o NYT só entrega o **início** das matérias. A leitura mostra o que veio e acrescenta no fim um aviso de que o restante só aparece na página original, com login. Nos blogs ao vivo, um aviso diz que as atualizações novas só aparecem na página original, porque chegam por script.
-- Gráficos interativos e espaços de anúncio do corpo da matéria são ignorados.
+- Gráficos interativos (`InteractiveBlock`) e espaços de anúncio do corpo da matéria são ignorados. Vídeos curtos (`VideoBlock`) viram a imagem de capa do vídeo (atributo `poster`), com o selo "Vídeo" e link para a página original.
 - A **home** (`www.nytimes.com`) e as páginas de seção **não** recebem a trava de scripts (não foi possível confirmar que renderizam sem script). Ali valem só o bloqueio de domínios de anúncio e rastreio (Datadog, Geoedge, media.net etc.) e o CSS que esconde anúncios, o banner de cookies e a parede "Create a free account". `static01.nyt.com` (imagens e CSS) não é bloqueado.
 
 ## Aviso
