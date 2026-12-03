@@ -45,7 +45,8 @@ async function lerContagens(tabId) {
 // Soma n na aba e no total, depois atualiza o ícone
 async function registrarVarios(tabId, n) {
   try {
-    n = Math.max(1, Math.floor(Number(n)) || 1);
+    n = Math.floor(Number(n)) || 0;
+    if (n <= 0) return; // nada removido: não conta e o ícone continua cinza
     var c = await lerContagens(tabId);
     var objSessao = {};
     objSessao[chaveAba(tabId)] = c.contagem + n;
@@ -109,7 +110,8 @@ try {
       if (msg && msg.tipo === 'popup-removido' && sender && sender.tab && sender.tab.id > 0) {
         enfileirar(function () { return registrar(sender.tab.id); });
       } else if (msg && msg.tipo === 'leitura' && sender && sender.tab && sender.tab.id > 0) {
-        var n = Math.max(1, Number(msg.removidos) || 1);
+        var n = Math.floor(Number(msg.removidos)) || 0;
+        if (n <= 0) return;
         enfileirar(function () { return registrarVarios(sender.tab.id, n); });
       }
     } catch (e) {}
