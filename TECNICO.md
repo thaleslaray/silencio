@@ -164,6 +164,17 @@ Num site novo a chave do painel vem marcada. Estados de `body[data-sempre]`: `oc
 - **Boas-vindas:** `runtime.onInstalled` com `reason === 'install'` abre `bemvindo.html` (passo a passo: fixar o ícone, portais automáticos, um clique no resto, Sempre neste site). Atualização não abre nada. A página também é alcançável pelo link "Como usar" das opções. As figuras são HTML/CSS, não capturas, e seguem o tema claro/escuro.
 - O atalho Alt+Shift+S continua lendo sem painel e sem Sempre. `origensDe` não mudou: o domínio sem `www` e os subdomínios dele.
 
+### 3.2.0: terceiros bloqueados no site inteiro
+
+Além da regra da CSP, `ligarSempre` cria mais duas regras dinâmicas por domínio, sempre juntas (`regrasSempre(dominio, id)`):
+
+- **Terceiros** (id = id da CSP + `DESLOC_TERCEIROS_SEMPRE`, 100000; prioridade 2): `block` com `initiatorDomains:[dominio]`, `domainType:'thirdParty'` e `resourceTypes:['script','sub_frame','ping']`. `thirdParty` é relativo ao site (eTLD+1) de quem pediu: `cdn.abril.com.br` conta como do próprio `super.abril.com.br` e passa. Ficam de fora `xmlhttprequest`, imagem e folha de estilo, que quebram a página.
+- **Original** (id = id da CSP + `DESLOC_ORIGINAL_SEMPRE`, 200000; prioridade 3): `allowAllRequests` em `main_frame` com `regexFilter:'[?&]original=1'` e `requestDomains:[dominio]`. Com `?original=1` a prioridade 3 vence o bloqueio de prioridade 2, e os scripts de terceiros (vídeos, comentários) voltam. A regex passa em `isRegexSupported`.
+
+`sempre-ids[dominio]` continua sendo só o id da regra da CSP (formato da 3.1.0); os outros dois derivam dele (`idsDasRegrasSempre`). `desligarSempre` e a limpeza de órfãs apagam as três. `estadoSempre.regra` só é true se as três existirem, então `reconciliarSempre` (em `onInstalled`) recria o que faltar: quem tinha domínios ligados na 3.1.0 ganha as regras novas ao atualizar.
+
+"Ver original" do painel na leitura universal, num domínio ligado no Sempre, depois de `limparUniversal` navega para a URL com `?original=1` (como na leitura automática), para os scripts de terceiros voltarem. Fora do Sempre continua só recarregando.
+
 ## Aviso
 
 Nas matérias, como nenhum script roda, **vídeos embutidos, comentários e login não funcionam** no modo leitura. Use **Ver original** (ou `?original=1`) para usar esses recursos. Com o script do Piano bloqueado, o login pelo Piano ID (UOL) ou pelo Globo ID também pode não funcionar fora do modo leitura; para isso, desative a extensão temporariamente em `chrome://extensions`.

@@ -435,15 +435,28 @@ async function verOriginal(tabId) {
     try {
       var tab = await chrome.tabs.get(tabId);
       var h = new URL(tab.url).hostname;
-      if (await dominioLigado(h) && !/[?&]original=1/.test(tab.url)) {
-        var u = tab.url.replace(/#.*$/, '');
-        await chrome.tabs.update(tabId, { url: u + (u.indexOf('?') === -1 ? '?' : '&') + 'original=1' });
-      }
+      if (await dominioLigado(h) && !/[?&]original=1/.test(tab.url)) await irParaOriginal(tabId, tab.url);
     } catch (e) {}
     return;
   }
+  // leitura universal: num domínio do "Sempre neste site" os scripts de terceiros só voltam com ?original=1
+  // (a regra allowAllRequests do domínio); fora do Sempre, só recarrega a URL limpa
+  var vaiParaOriginal = false;
+  var urlAba = '';
+  try {
+    var t = await chrome.tabs.get(tabId);
+    urlAba = t.url || '';
+    vaiParaOriginal = (await dominioLigado(new URL(urlAba).hostname)) && !/[?&]original=1/.test(urlAba);
+  } catch (e) {}
   await limparUniversal(tabId);
-  await recarregar(tabId);
+  if (vaiParaOriginal) { try { await irParaOriginal(tabId, urlAba); } catch (e) { await recarregar(tabId); } }
+  else await recarregar(tabId);
+}
+
+// Navega a aba para a mesma URL (sem hash) com ?original=1
+async function irParaOriginal(tabId, url) {
+  var u = String(url).replace(/#.*$/, '');
+  await chrome.tabs.update(tabId, { url: u + (u.indexOf('?') === -1 ? '?' : '&') + 'original=1' });
 }
 
 // Função chamada pelo painel e pelo atalho. Devolve {ok, motivo?}:
@@ -672,6 +685,7 @@ try {
 // Permissão opcional (optional_host_permissions "*://*/*"), pedida só domínio a domínio pelo painel.
 // Por domínio, configuramos:
 //   - regra dinâmica (ids a partir de 200000) que acrescenta CSP "script-src 'none'" no main_frame das URLs com cara de matéria;
+//   - (3.2.0) mais duas: bloqueio de script/quadro/ping de terceiros no site inteiro e allowAllRequests no ?original=1;
 //   - 3 scripts registrados: 'sempre:<dominio>:sw' (MAIN, sem-sw.js), ':inicio' (esconde a página) e ':leitura' (Readability + leitura.js);
 //   - entrada em chrome.storage.local 'sempre' = [{dominio, desde}] e o id da regra em 'sempre-ids' = {dominio: id}.
 // Quem faz a configuração de verdade é o background (ligarSempre), disparado por permissions.onAdded: o painel pode
@@ -679,6 +693,12 @@ try {
 // =====================================================================================================
 
 var ID_BASE_SEMPRE = 200000;
+// 3.2.0: cada domínio ganha mais duas regras dinâmicas, com ids derivados do id da regra da CSP
+// (sempre-ids[dominio] continua guardando só o id da CSP, no formato da 3.1.0):
+//   id + DESLOC_TERCEIROS_SEMPRE = bloqueio de script/quadro/ping de terceiros no site inteiro;
+//   id + DESLOC_ORIGINAL_SEMPRE  = allowAllRequests no ?original=1 (Ver original libera tudo, inclusive terceiros).
+var DESLOC_TERCEIROS_SEMPRE = 100000;
+var DESLOC_ORIGINAL_SEMPRE = 200000;
 
 // Mesmos critérios de urlTemCaraDeMateria (sites.js), em RE2 (sem lookaround), para a regra de rede:
 // slug de 4+ palavras com hífen no último segmento | termina em .html/.htm/.shtml/.ghtml | data /AAAA/MM/ no caminho.
@@ -766,6 +786,37 @@ function regraSempre(dominio, id) {
   };
 }
 
+// Bloqueia, no site inteiro, script, quadro e ping que vêm de fora do site (eTLD+1 diferente do de quem pediu).
+// Fica de fora xmlhttprequest, imagem e folha de estilo: quebrariam demais a página.
+function regraTerceirosSempre(dominio, id) {
+  return {
+    id: id + DESLOC_TERCEIROS_SEMPRE,
+    priority: 2,
+    action: { type: 'block' },
+    condition: { initiatorDomains: [dominio], domainType: 'thirdParty', resourceTypes: ['script', 'sub_frame', 'ping'] }
+  };
+}
+
+// Com ?original=1 a prioridade 3 vence o bloqueio de prioridade 2: os terceiros (vídeos, comentários) voltam
+function regraOriginalSempre(dominio, id) {
+  return {
+    id: id + DESLOC_ORIGINAL_SEMPRE,
+    priority: 3,
+    action: { type: 'allowAllRequests' },
+    condition: { regexFilter: '[?&]original=1', requestDomains: [dominio], resourceTypes: ['main_frame'] }
+  };
+}
+
+// As três regras dinâmicas do domínio, sempre juntas
+function regrasSempre(dominio, id) {
+  return [regraSempre(dominio, id), regraTerceirosSempre(dominio, id), regraOriginalSempre(dominio, id)];
+}
+
+// Ids das três regras do domínio
+function idsDasRegrasSempre(id) {
+  return [id, id + DESLOC_TERCEIROS_SEMPRE, id + DESLOC_ORIGINAL_SEMPRE];
+}
+
 function scriptsSempre(dominio) {
   var matches = origensDe(dominio);
   var base = { matches: matches, allFrames: false, persistAcrossSessions: true };
@@ -815,7 +866,7 @@ async function ligarSempre(dominio, hostDaAba) {
   var estado = ja ? await estadoSempre(dominio) : null;
   if (estado && estado.regra && estado.scripts) { await desmarcarSempreNao(dominio); return { ok: true }; } // já está tudo no lugar
   var id = await idDaRegraSempre(dominio);
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id], addRules: [regraSempre(dominio, id)] });
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: idsDasRegrasSempre(id), addRules: regrasSempre(dominio, id) });
   await registrarScriptsSempre(dominio);
   if (!ja) {
     lista.push({ dominio: dominio, desde: new Date().toISOString().slice(0, 10) });
@@ -899,7 +950,7 @@ async function desligarSempre(dominio, removerPermissao) {
   var c = await idsSempre();
   var id = c.ids[dominio];
   if (id) {
-    try { await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id] }); } catch (e) {}
+    try { await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: idsDasRegrasSempre(id) }); } catch (e) {}
     delete c.ids[dominio];
     await chrome.storage.local.set({ 'sempre-ids': c.ids });
   }
@@ -919,8 +970,9 @@ async function estadoSempre(dominio) {
     var c = await idsSempre();
     var id = c.ids[dominio];
     if (id) {
-      var regras = await chrome.declarativeNetRequest.getDynamicRules({ ruleIds: [id] });
-      r.regra = regras.length === 1;
+      // 'regra' só é true se as três regras (CSP, terceiros, original) existirem
+      var regras = await chrome.declarativeNetRequest.getDynamicRules({ ruleIds: idsDasRegrasSempre(id) });
+      r.regra = regras.length === 3;
     }
     var registrados = await chrome.scripting.getRegisteredContentScripts({ ids: scriptsSempre(dominio).map(function (x) { return x.id; }) });
     r.scripts = registrados.length === 3;
@@ -942,7 +994,7 @@ function reconciliarSempre() {
       var st = await estadoSempre(d);
       if (!st.regra || !st.scripts) {
         var id = await idDaRegraSempre(d);
-        try { await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id], addRules: [regraSempre(d, id)] }); } catch (e) {}
+        try { await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: idsDasRegrasSempre(id), addRules: regrasSempre(d, id) }); } catch (e) {}
         try { await registrarScriptsSempre(d); } catch (e) {}
       }
     }
@@ -950,7 +1002,7 @@ function reconciliarSempre() {
     try {
       var c = await idsSempre();
       var orfas = [];
-      Object.keys(c.ids).forEach(function (d) { if (!vivos[d]) { orfas.push(c.ids[d]); delete c.ids[d]; } });
+      Object.keys(c.ids).forEach(function (d) { if (!vivos[d]) { orfas = orfas.concat(idsDasRegrasSempre(c.ids[d])); delete c.ids[d]; } });
       if (orfas.length) {
         await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: orfas });
         await chrome.storage.local.set({ 'sempre-ids': c.ids });

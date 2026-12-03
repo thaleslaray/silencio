@@ -48,6 +48,8 @@ Isso vale só para a aba em que você clicou. Fora dos sites da lista, o Silênc
 
 **Quer que um site sempre abra limpo?** No painel do ícone, a chave **Sempre neste site** já vem marcada. Na primeira vez que você clicar em **Ler em silêncio** num site, o Chrome pergunta se você permite o Silêncio naquele site, e só nele. Se você aceitar, a página abre limpa e as próximas matérias dele abrem limpas sozinhas, sem clicar. Por exemplo: ao ler uma matéria da `super.abril.com.br`, o Chrome pergunta uma vez, e as outras matérias da Superinteressante já abrem limpas. Não quer isso num site? Desmarque a chave antes de ler, ou recuse no Chrome: a página é lida só dessa vez e o painel não propõe de novo. Para ver ou tirar os sites que você escolheu, clique em **Gerenciar sites** no painel.
 
+Nos sites do Sempre, o Silêncio também bloqueia, no site inteiro (capa e seções incluídas), os scripts e quadros que vêm de fora do site: anúncios, popups e rastreadores. Em troca, vídeos embutidos e comentários de outros serviços podem não aparecer fora do modo leitura. **Ver original** libera tudo e traz esses recursos de volta.
+
 Na barra de cima da leitura você tem:
 
 - **Início**: volta pra home do site.
@@ -84,13 +86,18 @@ A extensão reconhece matéria do Estadão pelo endereço, e só quando o final 
 O botão só funciona em páginas de texto, como notícias, artigos e posts. Home, lista de links, loja e e-mail não viram leitura.
 
 **Liguei "Sempre neste site", mas a home do site abre normal.**
-É de propósito. Só as páginas com endereço de matéria abrem limpas sozinhas. Para as outras, use o botão.
+É de propósito. Só as páginas com endereço de matéria abrem em modo leitura sozinhas. Para as outras, use o botão. A home abre com o desenho normal, mas sem os anúncios, popups e rastreadores que vêm de fora do site.
 
 **Atualizei os arquivos e nada mudou.**
 Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensions`.
 
 **Quero tirar a extensão.**
 Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta depois.
+
+## O que mudou na versão 3.2.0
+
+- **Sem anúncios no site inteiro.** Nos sites do Sempre, os scripts e quadros que vêm de fora do site (anúncios, popups, rastreadores) ficam bloqueados também na capa e nas páginas de seção, não só nas matérias.
+- **Ver original libera tudo.** Com **Ver original**, os scripts de fora voltam, e com eles vídeos embutidos e comentários de outros serviços. Quem já tinha sites ligados na 3.1.0 ganha o bloqueio sozinho na atualização.
 
 ## O que mudou na versão 3.1.0
 
