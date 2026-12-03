@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Silêncio — sites</title>
+  <link rel="stylesheet" href="opcoes.css">
+</head>
+<!--
+  opcoes.js preenche:
+  #escolhidos  — um <li class="site"> por domínio ligado (modelo em <template id="modelo-site">)
+  body[data-vazio="sim|nao"] — mostra o aviso de lista vazia
+  [data-campo="atalho"] — atalho atual (vazio = sem atalho)
+-->
+<body data-vazio="sim">
+  <main class="coluna">
+    <header class="topo">
+      <img src="icons/verde-48.png" alt="" width="32" height="32">
+      <h1>Silêncio</h1>
+    </header>
+
+    <section>
+      <h2>Sites que você escolheu</h2>
+      <p class="apoio">Nesses sites, as matérias abrem limpas sozinhas. Para acrescentar um, abra uma matéria nele, clique no ícone do Silêncio e ligue <strong>Sempre neste site</strong>.</p>
+
+      <ul class="lista" id="escolhidos"></ul>
+      <p class="vazio">Nenhum site ainda.</p>
+    </section>
+
+    <section>
+      <h2>Automáticos</h2>
+      <p class="apoio">Já vêm com a extensão, com leitura feita sob medida para cada um.</p>
+      <ul class="lista fixa">
+        <li class="site"><span class="dominio">UOL</span><span class="detalhe">uol.com.br</span></li>
+        <li class="site"><span class="dominio">Folha de S.Paulo</span><span class="detalhe">folha.uol.com.br</span></li>
+        <li class="site"><span class="dominio">Globo</span><span class="detalhe">g1, ge, O Globo, Valor, gshow e revistas</span></li>
+        <li class="site"><span class="dominio">Estadão</span><span class="detalhe">estadao.com.br</span></li>
+        <li class="site"><span class="dominio">New York Times</span><span class="detalhe">nytimes.com</span></li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Em qualquer outro site</h2>
+      <p class="apoio">Clique no ícone do Silêncio e em <strong>Ler em silêncio</strong>. <span class="com-atalho">Ou use o atalho <kbd data-campo="atalho"></kbd>.</span> Para mudar o atalho, abra <a href="#" id="atalhos">a página de atalhos do Chrome</a>.</p>
+    </section>
+  </main>
+
+  <template id="modelo-site">
+    <li class="site">
+      <span class="dominio"></span>
+      <button class="remover" type="button">Remover</button>
+    </li>
+  </template>
+
+  <script src="opcoes.js"></script>
+</body>
+</html>

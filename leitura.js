@@ -8,6 +8,11 @@
   var TAM_MAX = 30;
   var TAM_PADRAO = 20;
 
+  // Motor da reserva genérica: 'generico' (extrairGenerico, o de sempre) ou 'readability' (extrairReadability).
+  // 'readability' exige vendor/Readability.js e vendor/Readability-readerable.js carregados antes de sites.js
+  // (manifest e garantirLeitura). Na comparação da fase 1 o Readability perdeu para o genérico; segue 'generico'.
+  var MOTOR_RESERVA = 'generico';
+
   // Remove o <style> que escondia a página original
   function revelar() {
     try {
@@ -30,7 +35,17 @@
   var urlOriginal = '';
   var site = null;
 
+  // Modo universal: o background define window.__silencioUniversal ({foto, removidos}) antes de injetar este script
+  // numa aba que o usuário mandou ler pelo painel ou pelo atalho. Não passa pelo caminho dos portais.
+  var modoUniversal = false;
+  // Leitura automática ("Sempre neste site"): é o modo universal, mas a página já veio sem scripts (CSP da regra dinâmica),
+  // então não há foto e "Ver original" é um link normal para ?original=1
+  var modoAuto = false;
+
   function iniciar() {
+  if (window.__silencioUniversal) { iniciarUniversal(window.__silencioUniversal); return; }
+  // "Sempre neste site": sempre-flag.js marca a página; portais cobertos seguem o caminho de sempre
+  if (window.__silencioAuto && typeof detectarSite === 'function' && !detectarSite()) { iniciarAuto(); return; }
   // nunca monta duas vezes (o background pode injetar este script de novo por segurança)
   if (window.__semPorteiraLeitura || document.querySelector('.leitura-barra')) return;
   window.__semPorteiraLeitura = true;
@@ -65,10 +80,25 @@
     var reserva = false;
 
     // Reserva: devolve os blocos genéricos (ou null) e guarda o JSON-LD em ld
+    // (e, com o motor Readability ligado, os metadados do Readability em rd)
+    var rd = null;
     var tentarReserva = function () {
       try {
         ld = metaJsonLd(document);
-        if (!ld || !ld.ehMateria) return null;
+        var ehMateria = !!(ld && ld.ehMateria);
+        var usaReadability = MOTOR_RESERVA === 'readability' &&
+          typeof Readability === 'function' && typeof extrairReadability === 'function';
+        // sem JSON-LD de matéria, o isProbablyReaderable() também vale como sinal de "é matéria"
+        if (!ehMateria && usaReadability && typeof isProbablyReaderable === 'function') {
+          try { ehMateria = !!isProbablyReaderable(document); } catch (e) {}
+        }
+        if (!ehMateria) return null;
+        if (usaReadability) {
+          try {
+            var r = extrairReadability(document, util);
+            if (r && r.blocos && r.blocos.length) { rd = r; return r.blocos; }
+          } catch (e) {}
+        }
         return extrairGenerico(document, util);
       } catch (e) {
         return null;
@@ -107,6 +137,15 @@
       if (!dataTexto && !dataIso && ld && ld.data) {
         dataIso = ld.data;
         dataTexto = formatarData(ld.data);
+      }
+      // prioridade: site > JSON-LD > Readability
+      if (rd) {
+        if (!titulo && rd.titulo) titulo = rd.titulo;
+        if (!autor && rd.autor) autor = rd.autor;
+        if (!dataTexto && !dataIso && rd.data) {
+          dataIso = rd.data;
+          dataTexto = formatarData(rd.data);
+        }
       }
       var temFigura = false;
       for (var bi = 0; bi < blocos.length; bi++) if (blocos[bi].tipo === 'figura') { temFigura = true; break; }
@@ -149,6 +188,201 @@
     document.addEventListener('prerenderingchange', iniciar, { once: true });
   } else {
     iniciar();
+  }
+
+  // Site de mentira no formato de SITES (sites.js), para o modo universal reaproveitar montarPagina()
+  function siteUniversal(removidos) {
+    var host = location.hostname;
+    return {
+      nome: host.replace(/^www\./, ''),
+      home: location.origin + '/',
+      host: new RegExp('^' + host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'),
+      materia: /./,
+      temMateria: function () { return false; },
+      meta: {},
+      contarRemovidos: function () { return removidos; },
+      extrair: function () { return []; }
+    };
+  }
+
+  function avisarBackground(msg) {
+    try {
+      var p = chrome.runtime.sendMessage(msg);
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (e) {}
+  }
+
+  // Extrai da foto que o background tirou antes de recarregar (DOM como estava na tela, com o que os scripts montaram)
+  var docFoto = null; // documento inerte da foto (para achar o <h1> se o Readability só devolver o <title>)
+  function extrairDaFoto(foto) {
+    if (!foto) return null;
+    if (foto.tipo === 'artigo') return foto.artigo ? extrairReadability(document, util, foto.artigo) : null;
+    if (foto.tipo === 'html' && foto.html) {
+      // DOMParser devolve um documento inerte: nada executa nem carrega
+      var d = new DOMParser().parseFromString(foto.html, 'text/html');
+      var base = d.createElement('base');
+      base.href = foto.url || location.href;
+      if (d.head) d.head.insertBefore(base, d.head.firstChild);
+      docFoto = d;
+      return extrairReadability(d, util);
+    }
+    return null;
+  }
+
+  function iniciarUniversal(univ) {
+    if (window.__silencioUniversalMontado || document.querySelector('.leitura-barra')) return;
+    window.__silencioUniversalMontado = true;
+    modoUniversal = true;
+    try {
+      var removidos = Number(univ.removidos) || 0;
+      var foto = univ.foto || {};
+      site = siteUniversal(removidos);
+      // este modo nunca usa location.replace: "Ver original" é decidido pelo background
+      urlOriginal = location.href.replace(/#.*$/, '');
+
+      var atual = null;
+      try { atual = extrairReadability(document, util); } catch (e) {}
+      var escolhido = atual;
+      var usouFoto = false;
+      if (!leituraSuficiente(atual)) {
+        var daFoto = null;
+        try { daFoto = extrairDaFoto(foto); } catch (e) {}
+        if (daFoto && (!atual || textoDosBlocos(daFoto.blocos) > textoDosBlocos(atual.blocos))) {
+          escolhido = daFoto;
+          usouFoto = true;
+        }
+      }
+      if (!leituraSuficiente(escolhido)) {
+        revelar();
+        avisarBackground({ tipo: 'universal-falhou' });
+        return;
+      }
+
+      var ldFoto = foto.ld || null;
+      montarDeReadability(escolhido, ldFoto, usouFoto && docFoto ? [docFoto, document] : [document, docFoto], removidos);
+      window.__silencioUniversalOrigem = usouFoto ? 'foto' : 'documento';
+      try { window.scrollTo(0, 0); } catch (e) {}
+      avisarBackground({ tipo: 'leitura', removidos: removidos });
+    } catch (e) {
+      try { revelar(); } catch (e2) {}
+      avisarBackground({ tipo: 'universal-falhou' });
+    }
+  }
+
+  function leituraSuficiente(r) {
+    return !!(r && r.blocos && textoDosBlocos(r.blocos) >= 800 && contarParagrafos(r.blocos) >= 4);
+  }
+
+  // Metadados e montagem comuns do modo universal e da leitura automática.
+  // escolhido: resultado de extrairReadability; ldFoto: JSON-LD da foto (ou null); docsH1: documentos onde procurar o <h1>.
+  function montarDeReadability(escolhido, ldFoto, docsH1, removidos) {
+    // metadados: Readability > JSON-LD (só metadados) > document.title
+    var ld = null;
+    try { ld = metaJsonLd(document); } catch (e) {}
+    if (!ld && ldFoto) ld = ldFoto;
+    var blocos = escolhido.blocos;
+    var titulo = escolhido.titulo || (ld && ld.titulo) || (document.title || '').trim();
+    // Readability devolveu o <title> inteiro ("Matéria | Site"): prefere o <h1> que está dentro dele
+    var tituloDoc = (document.title || '').trim();
+    if (tituloDoc && titulo === tituloDoc) {
+      for (var di = 0; di < docsH1.length; di++) {
+        var h1 = docsH1[di] ? textoDe(docsH1[di], 'h1') : '';
+        if (h1.length >= 12 && h1 !== titulo && titulo.indexOf(h1) !== -1) { titulo = h1; break; }
+      }
+    }
+    var autor = (ld && ld.autor) || escolhido.autor || '';
+    if (autor.length > 120) autor = '';
+    var dataIso = (ld && ld.data) || escolhido.data || '';
+    var dataTexto = dataIso ? formatarData(dataIso) : '';
+    // Antes do primeiro parágrafo: repetição do título sai; um h2/h3 curto vira o subtítulo (linha fina)
+    var subtitulo = '';
+    for (var si = 0; si < blocos.length && si < 3; si++) {
+      var bs = blocos[si];
+      if (bs.tipo === 'p') break;
+      if (bs.tipo !== 'h2' && bs.tipo !== 'h3') continue;
+      var ts = semTags(bs.html);
+      if (ts === titulo) { blocos.splice(si, 1); si--; continue; }
+      if (!subtitulo && ts.length >= 30 && ts.length <= 300) { subtitulo = ts; blocos.splice(si, 1); si--; }
+    }
+    var temFigura = false;
+    for (var bi = 0; bi < blocos.length; bi++) if (blocos[bi].tipo === 'figura') { temFigura = true; break; }
+    var imagemLd = (!temFigura && ld && ld.imagem) ? urlSegura(ld.imagem) : '';
+    if (imagemLd) blocos.unshift({ tipo: 'figura', src: imagemLd, alt: titulo, legenda: '', credito: '' });
+
+    montarPagina({
+      chapeu: '',
+      titulo: titulo,
+      subtitulo: subtitulo,
+      autor: autor,
+      origem: '',
+      dataTexto: dataTexto,
+      dataIso: dataIso,
+      blocos: blocos,
+      removidos: removidos
+    });
+  }
+
+  // Iframes e blocos de anúncio do próprio documento (sem scripts eles ficam vazios); mesmo critério da foto do background
+  function contarAnuncios(doc) {
+    var n = 0;
+    try {
+      var sel = 'iframe, [id^="google_ads"], .adsbygoogle, [class*="publicidade" i], [data-ad], ins.adsbygoogle';
+      var els = doc.querySelectorAll(sel);
+      for (var i = 0; i < els.length; i++) {
+        var pai = els[i].parentElement;
+        if (pai && pai.closest(sel)) continue; // anúncio dentro de anúncio conta uma vez
+        n++;
+      }
+    } catch (e) {}
+    return n;
+  }
+
+  // Leitura automática ("Sempre neste site"): a página já chegou sem scripts, então extrai do documento atual.
+  // Não passou do limiar, ou não parece matéria: volta ao original (?original=1), como os portais fazem.
+  // URL sem cara de matéria (ou já em ?original=1): só revela, não faz nada.
+  function iniciarAuto() {
+    if (window.__silencioUniversalMontado || document.querySelector('.leitura-barra')) return;
+    if (!urlTemCaraDeMateria(location)) { revelar(); return; }
+    window.__silencioUniversalMontado = true;
+    modoUniversal = true; // o CSS entra por insertCSS (mensagem 'inserir-css'), não por <link>
+    modoAuto = true;
+    site = siteUniversal(0);
+    urlOriginal = location.href.replace(/#.*$/, '') + (location.search ? '&' : '?') + 'original=1';
+    var voltar = function () { try { location.replace(urlOriginal); } catch (e) {} };
+    try {
+      var ld = null;
+      try { ld = metaJsonLd(document); } catch (e) {}
+      var ehMateria = !!(ld && ld.ehMateria);
+      if (!ehMateria) { try { ehMateria = !!isProbablyReaderable(document); } catch (e) {} }
+      var r = null;
+      if (ehMateria) { try { r = extrairReadability(document, util); } catch (e) {} }
+      if (!leituraSuficiente(r)) { voltar(); return; }
+      var removidos = contarAnuncios(document);
+      // o CSS tem de estar na página antes de montar; a página continua escondida (sempre-inicio.js) até lá
+      var p = chrome.runtime.sendMessage({ tipo: 'inserir-css' });
+      Promise.resolve(p).then(function (resp) {
+        if (!resp || !resp.ok) { voltar(); return; }
+        try {
+          site = siteUniversal(removidos);
+          montarDeReadability(r, null, [document], removidos);
+          window.__silencioUniversalOrigem = 'auto';
+          try { window.scrollTo(0, 0); } catch (e) {}
+          avisarBackground({ tipo: 'leitura', removidos: removidos });
+        } catch (e) { voltar(); }
+      }, voltar);
+    } catch (e) {
+      voltar();
+    }
+  }
+
+  // Liga um link "Ver original". No modo universal quem volta é o background (apaga a regra da aba e recarrega).
+  function ligarOriginal(a) {
+    a.href = urlOriginal;
+    if (!modoUniversal || modoAuto) return; // na leitura automática o link normal já leva a ?original=1
+    a.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      avisarBackground({ tipo: 'ver-original' });
+    });
   }
 
   // Remove do body tudo que não for da leitura, e <script> novos do head, por 2 minutos
@@ -239,6 +473,8 @@
 
   // Injeta o CSS do modo leitura (arquivo da extensão)
   function adicionarCss() {
+    // modo universal: o background injeta leitura.css com insertCSS (a página não precisa liberar recurso da extensão)
+    if (modoUniversal) { revelar(); return null; }
     var l = document.createElement('link');
     l.rel = 'stylesheet';
     l.href = chrome.runtime.getURL('leitura.css');
@@ -476,7 +712,7 @@
     barra.appendChild(tema);
 
     var verOriginal = criar('a', '', 'Ver original');
-    verOriginal.href = urlOriginal;
+    ligarOriginal(verOriginal);
     barra.appendChild(verOriginal);
 
     // f) botões de tamanho (addEventListener: a página está sob CSP script-src 'none')
@@ -528,7 +764,7 @@
           // vídeo precisa de script: a miniatura leva à página original
           fig.className = 'leitura-video';
           var linkVideo = criar('a', 'leitura-video-link');
-          linkVideo.href = urlOriginal;
+          ligarOriginal(linkVideo);
           linkVideo.title = 'Assistir na página original';
           linkVideo.appendChild(img);
           fig.appendChild(linkVideo);
@@ -554,7 +790,7 @@
         var nota = criar('p', 'leitura-nota');
         nota.appendChild(document.createTextNode(bl.texto + ' '));
         var lnota = criar('a', '', 'Ver original');
-        lnota.href = urlOriginal;
+        ligarOriginal(lnota);
         nota.appendChild(lnota);
         corpo.appendChild(nota);
       } else if (bl.tipo === 'meta') {
@@ -576,7 +812,7 @@
     fim.appendChild(document.createTextNode(
       'Fim da matéria. A página original tinha ' + n + (n === 1 ? ' anúncio ou popup. ' : ' anúncios e popups. ')));
     var l2 = criar('a', '', 'Ver original');
-    l2.href = urlOriginal;
+    ligarOriginal(l2);
     fim.appendChild(l2);
     coluna.appendChild(fim);
 

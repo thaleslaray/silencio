@@ -729,6 +729,17 @@ function metaJsonLd(doc) {
   return null;
 }
 
+// "Sempre neste site" (domínios que o usuário escolheu): a URL tem cara de matéria?
+// Critérios (os mesmos da regra dinâmica de CSP criada por background.js, regex REGEX_MATERIA_SEMPRE):
+// último segmento do caminho com 4+ palavras separadas por hífen, OU termina em .html/.htm/.shtml/.ghtml,
+// OU o caminho tem data /AAAA/MM/. Home, seções curtas e ?original=1 não contam. É heurística: o resultado
+// final quem decide é o Readability, no leitura.js.
+function urlTemCaraDeMateria(loc) {
+  if (/[?&]original=1/.test(loc.search || '')) return false;
+  var p = loc.pathname || '';
+  return /\/[^\/]+(-[^\/]+){3,}\/?$/.test(p) || /\.[gs]?html?$/.test(p) || /\/(19|20)\d{2}\/\d{2}\//.test(p);
+}
+
 // Acha o contêiner com mais texto em <p> e devolve os blocos no mesmo formato de site.extrair().
 function extrairGenerico(doc, util) {
   var blocos = [];
@@ -858,4 +869,145 @@ function extrairGenerico(doc, util) {
     }
   }
   return blocos;
+}
+
+// ---------- Reserva com o Mozilla Readability (vendor/Readability.js) ----------
+// Roda no HTML que o servidor entregou: o Readability trabalha numa cópia do documento e o resultado é
+// convertido nos mesmos blocos de site.extrair(). Nada de ler JSON de script da página nem de reexibir o que a página
+// escondeu (o próprio Readability descarta display:none, hidden e aria-hidden).
+// Devolve { blocos, titulo, autor, siteName, data, excerpt } ou null se o Readability não achou matéria.
+// "pronto" (opcional): artigo já devolvido pelo Readability em outro momento (modo universal, foto grande demais para guardar).
+function extrairReadability(doc, util, pronto) {
+  var artigo = pronto || new Readability(doc.cloneNode(true), { charThreshold: 500, keepClasses: false }).parse();
+  if (!artigo || !artigo.content) return null;
+
+  // o HTML do Readability é lido num documento inerte: sem scripts, sem imagens carregando, fora da página viva
+  var inerte = doc.implementation.createHTMLDocument('');
+  inerte.body.innerHTML = artigo.content;
+
+  var blocos = [];
+  var vistos = {};
+  var DIVISORES = /^(div|section|article|main|header|footer|aside|details|summary|dl|dd|dt|table|thead|tbody|tfoot|tr|td|th|center|picture|hgroup|body)$/;
+
+  function limpo(el) { return (el.textContent || '').replace(/\s+/g, ' ').trim(); }
+
+  // rótulos de navegação e anúncio que costumam virar parágrafo ("Continua após a publicidade", "VEJA TAMBÉM:")
+  var ROTULOS = /^(continua(\s+ap[óo]s)?\s+(a\s+)?publicidade|publicidade|advertisement|veja\s+tamb[ée]m|leia\s+tamb[ée]m|leia\s+mais|saiba\s+mais|assine|siga-nos)\s*[:.!]?$|^siga\s+(a|o|os|as)\s+[^.!?:]{1,40}$/i;
+  // linha de data solta (", atualizado 29/11/2026 08:17", "Atualizado em 29/11/2026", "3 de dezembro de 2026")
+  var DATA_SOLTA = /^[\s,;·|–—-]*((atualizad[oa]|publicad[oa]|updated|published)\s*(em|:|em:|on)?\s*)?(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}|\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4})([\s,]*([àa]s\s*)?\d{1,2}(h|:)\d{2}(:\d{2})?(\s*h)?)?[\s.]*$/i;
+
+  // rótulo solto: está na lista, é só uma data, ou é curto e sem pontuação final (mesmo critério do extrairGenerico)
+  function rotuloSolto(el) {
+    var t = limpo(el);
+    return ROTULOS.test(t) || DATA_SOLTA.test(t) || (t.length < 25 && !/[.!?…:”"»)]$/.test(t));
+  }
+
+  function imagemDe(img) {
+    if (!img) return '';
+    var src = util.melhorImagemSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset') || '') ||
+      img.getAttribute('data-src') || img.getAttribute('src') || '';
+    if (!src) {
+      var pic = img.parentElement;
+      var fonte = pic && pic.tagName.toLowerCase() === 'picture' ? pic.querySelector('source[srcset]') : null;
+      if (fonte) src = util.melhorImagemSrcset(fonte.getAttribute('srcset') || '');
+    }
+    return util.urlSegura(src);
+  }
+
+  function figuraDe(img, legenda) {
+    var src = imagemDe(img);
+    if (!src || vistos[src]) return null;
+    vistos[src] = true;
+    return { tipo: 'figura', src: src, alt: img.getAttribute('alt') || '', legenda: legenda || '', credito: '' };
+  }
+
+  // texto corrido solto (nós de texto e tags de linha entre blocos) vira um parágrafo
+  function esvaziar(corrida) {
+    if (!corrida.length) return;
+    var caixa = inerte.createElement('div');
+    var imagens = [];
+    for (var i = 0; i < corrida.length; i++) {
+      var c = corrida[i].cloneNode(true);
+      caixa.appendChild(c);
+      if (c.nodeType === 1) {
+        if (c.tagName.toLowerCase() === 'img') imagens.push(c);
+        else Array.prototype.push.apply(imagens, c.querySelectorAll('img'));
+      }
+    }
+    corrida.length = 0;
+    if (util.temTexto(caixa)) {
+      if (rotuloSolto(caixa)) return;
+      blocos.push({ tipo: 'p', html: util.sanitizar(caixa) });
+    } else {
+      for (var k = 0; k < imagens.length; k++) {
+        var f = figuraDe(imagens[k], '');
+        if (f) blocos.push(f);
+      }
+    }
+  }
+
+  function percorrer(pai) {
+    var corrida = [];
+    var filhos = pai.childNodes;
+    for (var i = 0; i < filhos.length; i++) {
+      var no = filhos[i];
+      if (no.nodeType === 3) { corrida.push(no); continue; }
+      if (no.nodeType !== 1) continue;
+      var tag = no.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style' || tag === 'svg' || tag === 'button' || tag === 'iframe' || tag === 'noscript') continue;
+
+      if (tag === 'p') {
+        esvaziar(corrida);
+        if (util.temTexto(no)) {
+          if (!rotuloSolto(no)) blocos.push({ tipo: 'p', html: util.sanitizar(no) });
+        } else {
+          var imgs = no.querySelectorAll('img');
+          for (var a = 0; a < imgs.length; a++) { var fp = figuraDe(imgs[a], ''); if (fp) blocos.push(fp); }
+        }
+      } else if (/^h[1-6]$/.test(tag)) {
+        esvaziar(corrida);
+        if (util.temTexto(no)) blocos.push({ tipo: /^h[12]$/.test(tag) ? 'h2' : 'h3', html: util.sanitizar(no) });
+      } else if (tag === 'blockquote') {
+        esvaziar(corrida);
+        if (util.temTexto(no)) blocos.push({ tipo: 'blockquote', html: util.sanitizar(no) });
+      } else if (tag === 'ul' || tag === 'ol') {
+        esvaziar(corrida);
+        var lst = util.lista(no);
+        if (lst) blocos.push(lst);
+      } else if (tag === 'pre') {
+        esvaziar(corrida);
+        if (util.temTexto(no)) blocos.push({ tipo: 'p', html: util.sanitizar(no) });
+      } else if (tag === 'figure') {
+        esvaziar(corrida);
+        var img = no.querySelector('img');
+        if (img) {
+          var cap = no.querySelector('figcaption');
+          var fg = figuraDe(img, cap ? limpo(cap) : '');
+          if (fg) blocos.push(fg);
+        } else {
+          percorrer(no);
+        }
+      } else if (tag === 'img') {
+        esvaziar(corrida);
+        var fi = figuraDe(no, '');
+        if (fi) blocos.push(fi);
+      } else if (DIVISORES.test(tag)) {
+        esvaziar(corrida);
+        percorrer(no);
+      } else {
+        corrida.push(no); // span, a, strong, em, br…
+      }
+    }
+    esvaziar(corrida);
+  }
+
+  percorrer(inerte.body);
+  return {
+    blocos: blocos,
+    titulo: String(artigo.title || '').replace(/\s+/g, ' ').trim(),
+    autor: String(artigo.byline || '').replace(/\s+/g, ' ').trim(),
+    siteName: String(artigo.siteName || '').replace(/\s+/g, ' ').trim(),
+    data: typeof artigo.publishedTime === 'string' ? artigo.publishedTime : '',
+    excerpt: String(artigo.excerpt || '').replace(/\s+/g, ' ').trim()
+  };
 }

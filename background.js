@@ -159,7 +159,7 @@ async function limparServiceWorker(url) {
   try {
     if (!chrome.browsingData || !url) return;
     var u = new URL(url);
-    if (!HOSTS_SITES.test(u.hostname)) return;
+    if (!HOSTS_SITES.test(u.hostname) && !(await dominioLigado(u.hostname))) return;
     origem = u.origin;
     if (limpezaEmAndamento.has(origem)) return;
     limpezaEmAndamento.add(origem);
@@ -211,6 +211,7 @@ try {
 try {
   chrome.runtime.onInstalled.addListener(function () {
     iniciarTotal().catch(function () {});
+    reconciliarSempre();
     try {
       var origens = ['https://www.globo.com', 'https://g1.globo.com', 'https://ge.globo.com', 'https://oglobo.globo.com',
         'https://gshow.globo.com', 'https://revistaquem.globo.com', 'https://revistamonet.globo.com', 'https://valor.globo.com',
@@ -220,5 +221,697 @@ try {
   });
   chrome.runtime.onStartup.addListener(function () {
     iniciarTotal().catch(function () {});
+    reconciliarSempre();
+  });
+} catch (e) {}
+
+// =====================================================================================================
+// Modo universal: botão "Ler em silêncio" (painel do ícone ou atalho) em qualquer site http(s).
+// Só usa "activeTab": o acesso à aba vale depois do clique ou do atalho, sem permissão de site na instalação.
+// Fluxo: foto da página -> regra de sessão (CSP "script-src 'none'" só nesta aba e nesta URL) -> recarrega ->
+// injeta Readability + sites.js + leitura.js com window.__silencioUniversal.
+// Estado por aba em chrome.storage.session (o service worker dorme e a memória zera):
+//   'foto:<tabId>'      foto da página tirada antes de recarregar (html, ou o artigo do Readability se o html passar de ~4 MB)
+//   'universal:<tabId>' { url (sem #hash), estado: 'recarregando' | 'carregando' | 'ativo' }
+//   'falhou:<tabId>'    a leitura não montou; o painel mostra "falhou" uma vez e apaga
+//   'regras'            mapa tabId -> id da regra de sessão (ids a partir de 100000); 'regra-seq' é o último id usado
+// =====================================================================================================
+
+var LIMITE_FOTO = 4000000; // caracteres de html guardados na foto; acima disso guarda só o resultado do Readability
+var ID_BASE_REGRA = 100000;
+var CSP_UNIVERSAL = "script-src 'none'";
+var COMANDO_LER = 'ler-em-silencio';
+
+// Tudo que mexe no estado universal passa por esta fila: leituras e gravações de uma aba não se cruzam
+var filaUniv = Promise.resolve();
+function emFilaUniv(fn) {
+  var p = filaUniv.then(fn);
+  filaUniv = p.catch(function () {});
+  return p;
+}
+
+function semHash(url) {
+  return String(url || '').replace(/#.*$/, '');
+}
+
+// Páginas onde o Chrome não deixa extensão mexer (ou que não fazem sentido): não-http(s), Web Store, PDF
+function ehProibida(url) {
+  if (!url || !/^https?:\/\//i.test(url)) return true;
+  var u;
+  try { u = new URL(url); } catch (e) { return true; }
+  if (u.hostname === 'chromewebstore.google.com') return true;
+  if (u.hostname === 'chrome.google.com' && /^\/webstore/i.test(u.pathname)) return true;
+  if (/\.pdf$/i.test(u.pathname)) return true;
+  return false;
+}
+
+// ---- foto da página (roda dentro da aba; precisa ser autocontida, só usa globais de vendor/ e sites.js) ----
+function fotoDaPagina(limite) {
+  var r = { pdf: false, leitura: false, html: null, grande: false, url: location.href, removidos: 0, ld: null };
+  try {
+    if (document.contentType === 'application/pdf') { r.pdf = true; return r; }
+  } catch (e) {}
+  var ld = null;
+  try { ld = metaJsonLd(document); } catch (e) {}
+  r.ld = ld;
+  var leitura = false;
+  try { leitura = !!isProbablyReaderable(document); } catch (e) {}
+  if (ld && ld.ehMateria) leitura = true;
+  r.leitura = leitura;
+  if (!leitura) return r;
+  try {
+    var sel = 'iframe, [id^="google_ads"], .adsbygoogle, [class*="publicidade" i], [data-ad], ins.adsbygoogle';
+    var els = document.querySelectorAll(sel);
+    var n = 0;
+    for (var i = 0; i < els.length; i++) {
+      var pai = els[i].parentElement;
+      if (pai && pai.closest(sel)) continue; // anúncio dentro de anúncio conta uma vez
+      n++;
+    }
+    r.removidos = n;
+  } catch (e) {}
+  var html = document.documentElement.outerHTML;
+  if (html.length <= limite) r.html = html;
+  else r.grande = true;
+  return r;
+}
+
+// Roda o Readability na página viva (foto grande demais para guardar o html cru)
+function artigoDaPagina() {
+  try {
+    var a = new Readability(document.cloneNode(true), { charThreshold: 500, keepClasses: false }).parse();
+    if (!a || !a.content) return null;
+    return { content: a.content, title: a.title, byline: a.byline, siteName: a.siteName, publishedTime: a.publishedTime, excerpt: a.excerpt };
+  } catch (e) {
+    return null;
+  }
+}
+
+function definirUniversal(arg) {
+  window.__silencioUniversal = arg;
+}
+
+async function resultadoDe(promessa) {
+  var r = await promessa;
+  return r && r[0] ? r[0].result : undefined;
+}
+
+// Passo 1: tira a foto. Devolve null se a página não pode ser lida pela extensão.
+async function tirarFoto(tabId) {
+  await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['vendor/Readability-readerable.js', 'sites.js'] });
+  var f = await resultadoDe(chrome.scripting.executeScript({ target: { tabId: tabId }, func: fotoDaPagina, args: [LIMITE_FOTO] }));
+  if (!f) return null;
+  if (f.pdf) return { pdf: true };
+  if (!f.leitura) return { leitura: false };
+  var foto = { leitura: true, tipo: 'html', html: f.html, artigo: null, url: f.url, ld: f.ld, removidos: f.removidos };
+  if (f.grande) foto = await fotoComoArtigo(tabId, foto);
+  return foto;
+}
+
+async function fotoComoArtigo(tabId, foto) {
+  await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['vendor/Readability.js'] });
+  var artigo = await resultadoDe(chrome.scripting.executeScript({ target: { tabId: tabId }, func: artigoDaPagina }));
+  foto.tipo = 'artigo';
+  foto.html = null;
+  foto.artigo = artigo || null;
+  return foto;
+}
+
+async function guardarFoto(tabId, foto) {
+  var chave = 'foto:' + tabId;
+  var o = {};
+  o[chave] = foto;
+  try {
+    await chrome.storage.session.set(o);
+  } catch (e) {
+    // cota do storage.session cheia (várias abas com foto grande): guarda só o artigo do Readability
+    if (foto.tipo !== 'html') throw e;
+    foto = await fotoComoArtigo(tabId, foto);
+    o[chave] = foto;
+    await chrome.storage.session.set(o);
+  }
+}
+
+// ---- regra de sessão: um id estável por aba ----
+async function idDaRegra(tabId) {
+  var s = await chrome.storage.session.get(['regras', 'regra-seq']);
+  var mapa = s.regras || {};
+  if (mapa[tabId]) return mapa[tabId];
+  var seq = Math.max(Number(s['regra-seq']) || 0, ID_BASE_REGRA - 1) + 1;
+  mapa[tabId] = seq;
+  await chrome.storage.session.set({ regras: mapa, 'regra-seq': seq });
+  return seq;
+}
+
+// Passo 2: append de CSP "script-src 'none'" só no main_frame desta aba e desta URL exata (RE2)
+async function criarRegra(tabId, url) {
+  var id = await idDaRegra(tabId);
+  var esc = semHash(url).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [id], // apaga a regra anterior da aba, se houver
+    addRules: [{
+      id: id,
+      // a regra 6 do rules.json (allow, prioridade 3) cobre URLs com ?original=1; aí a nossa precisa passar dela
+      priority: /[?&]original=1/.test(url) ? 4 : 1,
+      action: {
+        type: 'modifyHeaders',
+        responseHeaders: [{ header: 'Content-Security-Policy', operation: 'append', value: CSP_UNIVERSAL }]
+      },
+      condition: { tabIds: [tabId], regexFilter: '^' + esc + '$', resourceTypes: ['main_frame'] }
+    }]
+  });
+}
+
+async function removerRegra(tabId) {
+  var s = await chrome.storage.session.get('regras');
+  var mapa = s.regras || {};
+  var id = mapa[tabId];
+  if (!id) return;
+  try { await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [id] }); } catch (e) {}
+  delete mapa[tabId];
+  await chrome.storage.session.set({ regras: mapa });
+}
+
+// Apaga regra e chaves da aba (a chave 'falhou:' fica: o painel ainda vai mostrá-la)
+async function limparUniversal(tabId) {
+  try { await removerRegra(tabId); } catch (e) {}
+  try { await chrome.storage.session.remove(['foto:' + tabId, 'universal:' + tabId]); } catch (e) {}
+}
+
+async function lerEstadoUniversal(tabId) {
+  var chave = 'universal:' + tabId;
+  var s = await chrome.storage.session.get(chave);
+  return s[chave] || null;
+}
+
+async function gravarEstadoUniversal(tabId, st) {
+  var o = {};
+  o['universal:' + tabId] = st;
+  await chrome.storage.session.set(o);
+}
+
+function recarregar(tabId) {
+  return chrome.tabs.reload(tabId, { bypassCache: true }).catch(function () {});
+}
+
+// A leitura não montou: tira a regra, volta ao original e deixa o aviso para o painel
+async function falhaUniversal(tabId) {
+  await limparUniversal(tabId);
+  var o = {};
+  o['falhou:' + tabId] = true;
+  try { await chrome.storage.session.set(o); } catch (e) {}
+  await recarregar(tabId);
+}
+
+// "Ver original": sem regra, recarrega a URL limpa
+async function verOriginal(tabId) {
+  var st = await lerEstadoUniversal(tabId);
+  if (!st) {
+    // leitura automática ("Sempre neste site"): vai para a mesma URL com ?original=1 (a regra 6 deixa os scripts voltarem)
+    try {
+      var tab = await chrome.tabs.get(tabId);
+      var h = new URL(tab.url).hostname;
+      if (await dominioLigado(h) && !/[?&]original=1/.test(tab.url)) {
+        var u = tab.url.replace(/#.*$/, '');
+        await chrome.tabs.update(tabId, { url: u + (u.indexOf('?') === -1 ? '?' : '&') + 'original=1' });
+      }
+    } catch (e) {}
+    return;
+  }
+  await limparUniversal(tabId);
+  await recarregar(tabId);
+}
+
+// Função chamada pelo painel e pelo atalho. Devolve {ok, motivo?}:
+//  ok:false 'proibido' | 'nao-materia' | 'falhou'; ok:true 'portal-materia' (já é automático) | 'ja-ativo'
+async function lerUniversal(tab) {
+  var tabId = tab && tab.id;
+  var url = tab && tab.url;
+  if (!tabId || ehProibida(url)) return { ok: false, motivo: 'proibido' };
+  var host = '';
+  try { host = new URL(url).hostname; } catch (e) {}
+  if (HOSTS_SITES.test(host) && ehMateria(url)) return { ok: true, motivo: 'portal-materia' };
+  var atual = await lerEstadoUniversal(tabId);
+  if (atual && atual.url === semHash(url)) return { ok: true, motivo: 'ja-ativo' };
+
+  var foto;
+  try {
+    foto = await tirarFoto(tabId);
+  } catch (e) {
+    return { ok: false, motivo: 'proibido' }; // o Chrome não deixou injetar (página protegida, erro de carregamento, viewer de PDF)
+  }
+  if (!foto || foto.pdf) return { ok: false, motivo: 'proibido' };
+  if (!foto.leitura) return { ok: false, motivo: 'nao-materia' }; // não recarrega
+  try {
+    await guardarFoto(tabId, foto);
+    await criarRegra(tabId, url);
+    await gravarEstadoUniversal(tabId, { url: semHash(url), estado: 'recarregando' });
+  } catch (e) {
+    await limparUniversal(tabId);
+    return { ok: false, motivo: 'falhou' };
+  }
+  await recarregar(tabId);
+  return { ok: true };
+}
+
+// Passo 4: a aba recarregou sem scripts; injeta o motor e a leitura
+async function injetarUniversal(tabId, st) {
+  try {
+    var s = await chrome.storage.session.get('foto:' + tabId);
+    var foto = s['foto:' + tabId];
+    if (!foto) throw new Error('sem foto');
+    st.estado = 'ativo';
+    await gravarEstadoUniversal(tabId, st);
+    await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      func: definirUniversal,
+      args: [{ foto: foto, removidos: Number(foto.removidos) || 0 }]
+    });
+    // o CSS entra por insertCSS: a página não precisa liberar recurso da extensão (web_accessible_resources só cobre os portais)
+    await chrome.scripting.insertCSS({ target: { tabId: tabId }, files: ['leitura.css'] });
+    await chrome.scripting.executeScript({
+      target: { tabId: tabId },
+      files: ['vendor/Readability.js', 'vendor/Readability-readerable.js', 'sites.js', 'leitura.js']
+    });
+  } catch (e) {
+    await falhaUniversal(tabId);
+  }
+}
+
+try {
+  chrome.tabs.onUpdated.addListener(function (tabId, info, tab) {
+    if (!info || (!info.status && !info.url)) return;
+    emFilaUniv(async function () {
+      var st = await lerEstadoUniversal(tabId);
+      if (!st) {
+        if (info.url && info.status === 'loading') await chrome.storage.session.remove('falhou:' + tabId);
+        return;
+      }
+      // foi para outra URL (mudança só de #hash não conta): a regra e as chaves saem
+      if (info.url && semHash(info.url) !== st.url) { await limparUniversal(tabId); return; }
+      if (info.status === 'loading') {
+        st.estado = 'carregando';
+        await gravarEstadoUniversal(tabId, st);
+        // a leitura conta de novo ao montar (recarga ou F5): zera a contagem da aba antes
+        enfileirar(async function () {
+          try { await chrome.storage.session.remove(chaveAba(tabId)); } catch (e) {}
+          await atualizarIcone(tabId);
+        });
+        return;
+      }
+      if (info.status === 'complete' && st.estado === 'carregando') {
+        if (tab && tab.url && semHash(tab.url) !== st.url) { await limparUniversal(tabId); return; }
+        await injetarUniversal(tabId, st);
+      }
+    }).catch(function () {});
+  });
+
+  chrome.tabs.onRemoved.addListener(function (tabId) {
+    emFilaUniv(async function () {
+      await limparUniversal(tabId);
+      try { await chrome.storage.session.remove('falhou:' + tabId); } catch (e) {}
+    }).catch(function () {});
+  });
+} catch (e) {}
+
+// ---- painel e atalho ----
+
+async function atalhoDoComando() {
+  try {
+    var cmds = await chrome.commands.getAll();
+    for (var i = 0; i < cmds.length; i++) if (cmds[i].name === COMANDO_LER) return cmds[i].shortcut || '';
+  } catch (e) {}
+  return '';
+}
+
+async function estadoDaAba(tabId) {
+  var tab = await chrome.tabs.get(tabId);
+  var url = tab.url || '';
+  var host = '';
+  var hostCompleto = '';
+  try {
+    var u = new URL(url);
+    if (/^https?:$/.test(u.protocol)) { hostCompleto = u.hostname; host = hostCompleto.replace(/^www\./, ''); }
+  } catch (e) {}
+  var c = await lerContagens(tabId);
+  var s = await chrome.storage.session.get(['falhou:' + tabId, 'universal:' + tabId]);
+  var estado;
+  if (s['falhou:' + tabId]) {
+    estado = 'falhou';
+    await chrome.storage.session.remove('falhou:' + tabId); // mostrado uma vez só
+  } else if (s['universal:' + tabId]) {
+    estado = 'universal-ativo';
+  } else if (!ehProibida(url) && !HOSTS_SITES.test(hostCompleto) && await ehLeituraAutomatica(tabId, url, hostCompleto)) {
+    estado = 'universal-ativo'; // "Sempre neste site": a leitura montou sozinha
+  } else if (ehProibida(url)) {
+    estado = 'proibido';
+  } else if (HOSTS_SITES.test(hostCompleto) && ehMateria(url)) {
+    estado = 'portal-materia';
+  } else {
+    estado = 'outro';
+  }
+  return { estado: estado, host: host, hostCompleto: hostCompleto, contagem: c.contagem, total: c.total, atalho: await atalhoDoComando() };
+}
+
+// Atalho sem painel: se não der para ler, mostra "?" no ícone por 3 s e volta ao normal
+async function piscarInterrogacao(tabId) {
+  try {
+    await chrome.action.setBadgeText({ tabId: tabId, text: '?' });
+    await chrome.action.setBadgeBackgroundColor({ tabId: tabId, color: '#6B6B6B' });
+    try { await chrome.action.setBadgeTextColor({ tabId: tabId, color: '#FFFFFF' }); } catch (e) {}
+  } catch (e) { return; }
+  setTimeout(function () { atualizarIcone(tabId); }, 3000);
+}
+
+try {
+  chrome.commands.onCommand.addListener(function (comando, tab) {
+    if (comando !== COMANDO_LER) return;
+    emFilaUniv(async function () {
+      var t = tab;
+      if (!t || !t.id) t = (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+      if (!t) return;
+      var r = await lerUniversal(t);
+      if (!r.ok) await piscarInterrogacao(t.id);
+    }).catch(function () {});
+  });
+} catch (e) {}
+
+// Mensagens do painel (popup.js, sem sender.tab) e da leitura universal (leitura.js, com sender.tab)
+try {
+  chrome.runtime.onMessage.addListener(function (msg, sender, responder) {
+    if (!msg || typeof msg.tipo !== 'string') return false;
+    var daAba = sender && sender.tab && sender.tab.id > 0 ? sender.tab.id : 0;
+    if (msg.tipo === 'estado-aba') {
+      estadoDaAba(Number(msg.tabId)).then(responder, function () {
+        responder({ estado: 'proibido', host: '', contagem: 0, total: 0, atalho: '' });
+      });
+      return true;
+    }
+    if (msg.tipo === 'ler-universal') {
+      emFilaUniv(async function () {
+        var tab = await chrome.tabs.get(Number(msg.tabId));
+        return lerUniversal(tab);
+      }).then(responder, function () { responder({ ok: false, motivo: 'proibido' }); });
+      return true;
+    }
+    if (msg.tipo === 'ver-original') {
+      var alvo = daAba || Number(msg.tabId);
+      if (!alvo) return false;
+      emFilaUniv(function () { return verOriginal(alvo); }).then(function () { responder({ ok: true }); }, function () { responder({ ok: false }); });
+      return true;
+    }
+    if (msg.tipo === 'inserir-css' && daAba && sender.id === chrome.runtime.id) {
+      // leitura automática: o CSS entra por insertCSS (a página não precisa liberar recurso da extensão)
+      chrome.scripting.insertCSS({ target: { tabId: daAba }, files: ['leitura.css'] }).then(
+        function () { responder({ ok: true }); }, function () { responder({ ok: false }); });
+      return true;
+    }
+    // painel e página de opções são páginas da extensão (sender.url dentro dela; a de opções abre em aba, então tem sender.tab)
+    var daExtensao = !!(sender && sender.id === chrome.runtime.id && sender.url && sender.url.indexOf(chrome.runtime.getURL('')) === 0);
+    if (daExtensao && msg.tipo === 'sempre-ligar') {
+      emFilaSempre(function () { return ligarSempre(String(msg.dominio || ''), String(msg.host || '')); })
+        .then(responder, function () { responder({ ok: false, motivo: 'falhou' }); });
+      return true;
+    }
+    if (daExtensao && msg.tipo === 'sempre-desligar') {
+      emFilaSempre(function () { return desligarSempre(String(msg.dominio || ''), true); })
+        .then(responder, function () { responder({ ok: false }); });
+      return true;
+    }
+    if (msg.tipo === 'universal-falhou' && daAba) {
+      emFilaUniv(async function () {
+        if (await lerEstadoUniversal(daAba)) await falhaUniversal(daAba); // só vale para aba com leitura universal em curso
+      }).catch(function () {});
+    }
+    return false;
+  });
+} catch (e) {}
+
+// =====================================================================================================
+// "Sempre neste site": leitura automática nos domínios que o usuário escolheu.
+// Permissão opcional (optional_host_permissions "*://*/*"), pedida só domínio a domínio pelo painel.
+// Por domínio, configuramos:
+//   - regra dinâmica (ids a partir de 200000) que acrescenta CSP "script-src 'none'" no main_frame das URLs com cara de matéria;
+//   - 3 scripts registrados: 'sempre:<dominio>:sw' (MAIN, sem-sw.js), ':inicio' (esconde a página) e ':leitura' (Readability + leitura.js);
+//   - entrada em chrome.storage.local 'sempre' = [{dominio, desde}] e o id da regra em 'sempre-ids' = {dominio: id}.
+// Quem faz a configuração de verdade é o background (ligarSempre), disparado por permissions.onAdded: o painel pode
+// fechar quando o diálogo de permissão abre. O painel grava 'sempre-pendente' (storage.session) antes de pedir.
+// =====================================================================================================
+
+var ID_BASE_SEMPRE = 200000;
+
+// Mesmos critérios de urlTemCaraDeMateria (sites.js), em RE2 (sem lookaround), para a regra de rede:
+// slug de 4+ palavras com hífen no último segmento | termina em .html/.htm/.shtml/.ghtml | data /AAAA/MM/ no caminho.
+// ?original=1 também casa aqui; quem o deixa passar é a regra 6 do rules.json (allow, prioridade 3 > 1).
+var REGEX_MATERIA_SEMPRE = '^https?://[^/?#]+/(([^?#]*/)?[^/?#]+(-[^/?#]+){3,}/?([?#]|$)|[^?#]*\\.[gs]?html?([?#]|$)|([^?#]*/)?(19|20)[0-9]{2}/[0-9]{2}/)';
+
+function urlTemCaraDeMateriaSempre(url) {
+  try {
+    var u = new URL(url);
+    if (/[?&]original=1/.test(u.search)) return false;
+    var p = u.pathname;
+    return /\/[^\/]+(-[^\/]+){3,}\/?$/.test(p) || /\.[gs]?html?$/.test(p) || /\/(19|20)\d{2}\/\d{2}\//.test(p);
+  } catch (e) { return false; }
+}
+
+var filaSempre = Promise.resolve();
+function emFilaSempre(fn) {
+  var p = filaSempre.then(fn);
+  filaSempre = p.catch(function () {});
+  return p;
+}
+
+// "www.metropoles.com" -> "metropoles.com"; '' se não for um domínio aceitável
+function normalizarDominio(d) {
+  d = String(d || '').toLowerCase().replace(/^www\./, '');
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(d)) return '';
+  if (HOSTS_SITES.test(d)) return ''; // portais cobertos já são automáticos
+  return d;
+}
+
+// Origens pedidas: o domínio e seus subdomínios. IP e nome sem ponto (localhost) só o próprio.
+function origensDe(d) {
+  if (/^[0-9.]+$/.test(d) || d.indexOf('.') === -1) return ['*://' + d + '/*'];
+  return ['*://' + d + '/*', '*://*.' + d + '/*'];
+}
+
+async function listaSempre() {
+  try {
+    var l = await chrome.storage.local.get('sempre');
+    return Array.isArray(l.sempre) ? l.sempre : [];
+  } catch (e) { return []; }
+}
+
+async function dominioLigado(host) {
+  host = String(host || '').toLowerCase();
+  var lista = await listaSempre();
+  for (var i = 0; i < lista.length; i++) {
+    var d = lista[i].dominio;
+    if (host === d || host.slice(-(d.length + 1)) === '.' + d) return true;
+  }
+  return false;
+}
+
+// A leitura automática montou nesta aba? (confere a barra de leitura; sem acesso, cai na heurística da URL)
+async function ehLeituraAutomatica(tabId, url, host) {
+  try {
+    if (!(await dominioLigado(host)) || !urlTemCaraDeMateriaSempre(url)) return false;
+    try {
+      var r = await chrome.scripting.executeScript({ target: { tabId: tabId }, func: function () { return !!document.querySelector('.leitura-barra'); } });
+      return !!(r && r[0] && r[0].result);
+    } catch (e) { return true; }
+  } catch (e) { return false; }
+}
+
+async function idsSempre() {
+  var s = await chrome.storage.local.get(['sempre-ids', 'sempre-seq']);
+  return { ids: s['sempre-ids'] || {}, seq: Number(s['sempre-seq']) || 0 };
+}
+
+async function idDaRegraSempre(dominio) {
+  var c = await idsSempre();
+  if (c.ids[dominio]) return c.ids[dominio];
+  var seq = Math.max(c.seq, ID_BASE_SEMPRE - 1) + 1;
+  c.ids[dominio] = seq;
+  await chrome.storage.local.set({ 'sempre-ids': c.ids, 'sempre-seq': seq });
+  return seq;
+}
+
+function regraSempre(dominio, id) {
+  return {
+    id: id,
+    priority: 1,
+    action: { type: 'modifyHeaders', responseHeaders: [{ header: 'Content-Security-Policy', operation: 'append', value: CSP_UNIVERSAL }] },
+    condition: { regexFilter: REGEX_MATERIA_SEMPRE, isUrlFilterCaseSensitive: false, requestDomains: [dominio], resourceTypes: ['main_frame'] }
+  };
+}
+
+function scriptsSempre(dominio) {
+  var matches = origensDe(dominio);
+  var base = { matches: matches, allFrames: false, persistAcrossSessions: true };
+  function com(extra) { var o = {}; for (var k in base) o[k] = base[k]; for (var j in extra) o[j] = extra[j]; return o; }
+  return [
+    com({ id: 'sempre:' + dominio + ':sw', js: ['sem-sw.js'], runAt: 'document_start', world: 'MAIN' }),
+    com({ id: 'sempre:' + dominio + ':inicio', js: ['sites.js', 'sempre-inicio.js'], runAt: 'document_start' }),
+    com({ id: 'sempre:' + dominio + ':leitura', js: ['sempre-flag.js', 'vendor/Readability.js', 'vendor/Readability-readerable.js', 'sites.js', 'leitura.js'], runAt: 'document_end' })
+  ];
+}
+
+// unregisterContentScripts falha por inteiro se algum id não existir; por isso só pede os que existem
+async function removerScriptsSempre(dominio) {
+  var ids = scriptsSempre(dominio).map(function (x) { return x.id; });
+  var existentes = await chrome.scripting.getRegisteredContentScripts({ ids: ids });
+  if (existentes.length) await chrome.scripting.unregisterContentScripts({ ids: existentes.map(function (x) { return x.id; }) });
+}
+
+async function registrarScriptsSempre(dominio) {
+  await removerScriptsSempre(dominio);
+  await chrome.scripting.registerContentScripts(scriptsSempre(dominio));
+}
+
+// Apaga o Service Worker e o cache da origem (página entregue por Service Worker não recebe o cabeçalho de CSP)
+async function limparOrigensSempre(dominio, extras) {
+  try {
+    if (!chrome.browsingData) return;
+    var origens = [];
+    var hosts = [dominio];
+    if (dominio.indexOf('.') !== -1 && !/^[0-9.]+$/.test(dominio)) hosts.push('www.' + dominio);
+    (extras || []).forEach(function (h) { if (hosts.indexOf(h) === -1) hosts.push(h); });
+    hosts.forEach(function (h) { origens.push('https://' + h); origens.push('http://' + h); });
+    await chrome.browsingData.remove({ origins: origens }, { serviceWorkers: true, cacheStorage: true });
+  } catch (e) {}
+}
+
+// Liga o domínio (idempotente). Exige a permissão já concedida. Devolve {ok, motivo?}
+async function ligarSempre(dominio, hostDaAba) {
+  dominio = normalizarDominio(dominio);
+  if (!dominio) return { ok: false, motivo: 'dominio' };
+  var origens = origensDe(dominio);
+  var tem = false;
+  try { tem = await chrome.permissions.contains({ origins: origens }); } catch (e) {}
+  if (!tem) return { ok: false, motivo: 'sem-permissao' };
+  var lista = await listaSempre();
+  var ja = lista.some(function (e) { return e.dominio === dominio; });
+  var estado = ja ? await estadoSempre(dominio) : null;
+  if (estado && estado.regra && estado.scripts) return { ok: true }; // já está tudo no lugar
+  var id = await idDaRegraSempre(dominio);
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id], addRules: [regraSempre(dominio, id)] });
+  await registrarScriptsSempre(dominio);
+  if (!ja) {
+    lista.push({ dominio: dominio, desde: new Date().toISOString().slice(0, 10) });
+    await chrome.storage.local.set({ sempre: lista });
+  }
+  await limparOrigensSempre(dominio, hostDaAba ? [hostDaAba] : []);
+  return { ok: true };
+}
+
+// Desliga o domínio (idempotente): regra, scripts, entrada da lista e, se pedido, a permissão
+async function desligarSempre(dominio, removerPermissao) {
+  dominio = String(dominio || '').toLowerCase();
+  if (!dominio) return { ok: false };
+  var c = await idsSempre();
+  var id = c.ids[dominio];
+  if (id) {
+    try { await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id] }); } catch (e) {}
+    delete c.ids[dominio];
+    await chrome.storage.local.set({ 'sempre-ids': c.ids });
+  }
+  try { await removerScriptsSempre(dominio); } catch (e) {}
+  var lista = (await listaSempre()).filter(function (e) { return e.dominio !== dominio; });
+  await chrome.storage.local.set({ sempre: lista });
+  if (removerPermissao) {
+    try { await chrome.permissions.remove({ origins: origensDe(dominio) }); } catch (e) {}
+  }
+  return { ok: true };
+}
+
+// O que existe de verdade para o domínio: regra dinâmica e scripts registrados
+async function estadoSempre(dominio) {
+  var r = { regra: false, scripts: false };
+  try {
+    var c = await idsSempre();
+    var id = c.ids[dominio];
+    if (id) {
+      var regras = await chrome.declarativeNetRequest.getDynamicRules({ ruleIds: [id] });
+      r.regra = regras.length === 1;
+    }
+    var registrados = await chrome.scripting.getRegisteredContentScripts({ ids: scriptsSempre(dominio).map(function (x) { return x.id; }) });
+    r.scripts = registrados.length === 3;
+  } catch (e) {}
+  return r;
+}
+
+// Na partida do navegador e na instalação/atualização: recria o que faltar, limpa o que perdeu a permissão
+function reconciliarSempre() {
+  return emFilaSempre(async function () {
+    var lista = await listaSempre();
+    var vivos = {};
+    for (var i = 0; i < lista.length; i++) {
+      var d = lista[i].dominio;
+      var tem = false;
+      try { tem = await chrome.permissions.contains({ origins: origensDe(d) }); } catch (e) {}
+      if (!tem) { await desligarSempre(d, false); continue; }
+      vivos[d] = true;
+      var st = await estadoSempre(d);
+      if (!st.regra || !st.scripts) {
+        var id = await idDaRegraSempre(d);
+        try { await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id], addRules: [regraSempre(d, id)] }); } catch (e) {}
+        try { await registrarScriptsSempre(d); } catch (e) {}
+      }
+    }
+    // sobras: regras e scripts de domínios que não estão mais na lista
+    try {
+      var c = await idsSempre();
+      var orfas = [];
+      Object.keys(c.ids).forEach(function (d) { if (!vivos[d]) { orfas.push(c.ids[d]); delete c.ids[d]; } });
+      if (orfas.length) {
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: orfas });
+        await chrome.storage.local.set({ 'sempre-ids': c.ids });
+      }
+      var regs = await chrome.scripting.getRegisteredContentScripts();
+      var sobra = regs.map(function (x) { return x.id; }).filter(function (id) {
+        var m = /^sempre:(.+):(sw|inicio|leitura)$/.exec(id);
+        return m && !vivos[m[1]];
+      });
+      if (sobra.length) await chrome.scripting.unregisterContentScripts({ ids: sobra });
+    } catch (e) {}
+  }).catch(function () {});
+}
+
+// "*://*.metropoles.com/*" ou "*://metropoles.com/*" -> "metropoles.com"
+function dominioDaOrigem(o) {
+  var m = /^\*:\/\/(\*\.)?([^\/*]+)\/\*$/.exec(o);
+  return m ? m[2] : '';
+}
+
+// O painel grava 'sempre-pendente' e pede a permissão; quando o usuário aceita, é aqui que se configura
+async function aoAdicionarPermissao(p) {
+  var o = (p && p.origins) || [];
+  if (!o.length) return;
+  var s = await chrome.storage.session.get('sempre-pendente');
+  var d = s['sempre-pendente'];
+  if (!d) return;
+  var esperadas = origensDe(d);
+  if (!esperadas.some(function (x) { return o.indexOf(x) !== -1; })) return;
+  var r = await ligarSempre(d);
+  if (r.ok) await chrome.storage.session.remove('sempre-pendente');
+}
+
+// Permissão tirada (pelo painel, pelas opções ou em chrome://extensions): limpa tudo do domínio
+async function aoRemoverPermissao(p) {
+  var o = (p && p.origins) || [];
+  var lista = await listaSempre();
+  for (var i = 0; i < o.length; i++) {
+    var d = dominioDaOrigem(o[i]);
+    if (d && lista.some(function (e) { return e.dominio === d; })) await desligarSempre(d, false);
+  }
+}
+
+try {
+  chrome.permissions.onAdded.addListener(function (p) {
+    emFilaSempre(function () { return aoAdicionarPermissao(p); }).catch(function () {});
+  });
+  chrome.permissions.onRemoved.addListener(function (p) {
+    emFilaSempre(function () { return aoRemoverPermissao(p); }).catch(function () {});
   });
 } catch (e) {}

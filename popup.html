@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Silêncio</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<!--
+  Um estado por vez, escolhido por popup.js em body[data-estado]:
+  carregando · outro · verificando · nao-materia · falhou · universal-ativo · portal-materia · proibido
+  Campos preenchidos por popup.js: [data-campo="host"], [data-campo="contagem"],
+  [data-campo="total"], [data-campo="atalho"], [data-campo="dominio"].
+  Chave "Sempre neste site" em body[data-sempre]: oculto (padrão) · desligado · ligado · pedindo.
+-->
+<body data-estado="carregando" data-sempre="oculto">
+  <header class="topo">
+    <img class="marca" src="icons/verde-32.png" alt="" width="20" height="20">
+    <span class="nome">Silêncio</span>
+    <span class="host" data-campo="host"></span>
+  </header>
+
+  <main>
+    <!-- site qualquer: o botão principal -->
+    <section class="estado" data-para="outro verificando">
+      <button class="principal" id="ler" type="button">
+        <span class="rotulo-ler">Ler em silêncio</span>
+        <span class="rotulo-verificando">Procurando a matéria…</span>
+      </button>
+      <p class="apoio">A página recarrega sem os scripts do site e vira leitura limpa.</p>
+    </section>
+
+    <section class="estado" data-para="nao-materia">
+      <p class="titulo">Não achei uma matéria nesta página.</p>
+      <p class="apoio">O Silêncio funciona em páginas de texto, como notícias, artigos e posts.</p>
+    </section>
+
+    <section class="estado" data-para="falhou">
+      <p class="titulo">Não deu pra montar a leitura aqui.</p>
+      <p class="apoio">A página voltou ao normal. Alguns sites só mostram o texto com os scripts ligados.</p>
+    </section>
+
+    <!-- leitura universal ligada nesta aba -->
+    <section class="estado" data-para="universal-ativo">
+      <p class="titulo"><span class="ponto"></span>Esta página está em silêncio.</p>
+      <button class="secundario" id="original" type="button">Ver original</button>
+    </section>
+
+    <!-- portais cobertos -->
+    <section class="estado" data-para="portal-materia">
+      <p class="titulo"><span class="ponto"></span>Esta matéria já está em silêncio.</p>
+      <p class="apoio">Neste site é automático: não precisa clicar.</p>
+    </section>
+
+    <section class="estado" data-para="proibido">
+      <p class="titulo">O Chrome não deixa extensões mexerem nesta página.</p>
+      <p class="apoio">Isso vale para páginas do próprio Chrome, a Chrome Web Store e arquivos PDF.</p>
+    </section>
+  </main>
+
+  <!-- leitura automática no domínio da aba (fase 3) -->
+  <div class="sempre">
+    <label class="sempre-linha" for="sempre">
+      <span class="sempre-texto">
+        <span class="sempre-titulo">Sempre neste site</span>
+        <span class="sempre-desligado">As matérias de <span data-campo="dominio"></span> abrem limpas sozinhas.</span>
+        <span class="sempre-ligado">Ligado: as matérias de <span data-campo="dominio"></span> já abrem limpas.</span>
+        <span class="sempre-pedindo">Confirme a permissão na janela do Chrome.</span>
+      </span>
+      <input class="chave" id="sempre" type="checkbox" role="switch">
+    </label>
+    <a class="gerenciar" id="gerenciar" href="opcoes.html" target="_blank">Gerenciar sites</a>
+  </div>
+
+  <footer class="rodape">
+    <span class="contagem"><strong data-campo="contagem">0</strong> removidos aqui · <span data-campo="total">0</span> no total</span>
+    <span class="atalho" data-campo="atalho"></span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -19,7 +19,7 @@ Basicamente: você clica numa matéria, e em vez daquela confusão, aparece uma 
 | **Estadão** | Matérias (inclusive as do Acervo) viram leitura limpa. |
 | **New York Times** | Matérias e blogs ao vivo viram leitura limpa. A home abre sem anúncio. |
 
-Nos outros sites, a extensão não faz nada.
+Nos outros sites, dá pra usar o botão da extensão (veja em **Como usar**).
 
 ## Como instalar
 
@@ -35,7 +35,18 @@ Dica: clique no ícone de quebra-cabeça do lado da barra de endereço e no alfi
 
 ## Como usar
 
-Não tem botão pra ligar. Abra qualquer matéria de um dos sites acima e ela já vem limpa.
+Nos sites da lista acima, não tem o que ligar. Abra uma matéria e ela já vem limpa.
+
+**Em qualquer outro site**, abra a matéria e faça um destes dois:
+
+- Clique no ícone do Silêncio e aperte **Ler em silêncio**.
+- Ou aperte **Alt+Shift+S** no teclado (no Mac, ⌥⇧S).
+
+A página recarrega sem os scripts do site e vira leitura limpa. Se a página não for uma matéria, o painel avisa e nada muda. Com o atalho, o ícone mostra um **?** por uns segundos. Para voltar, clique em **Ver original**, aqui na barra da leitura ou no painel do ícone.
+
+Isso vale só para a aba em que você clicou. Fora dos sites da lista, o Silêncio não lê nada sem você pedir. Para mudar o atalho, digite `chrome://extensions/shortcuts` na barra de endereço.
+
+**Quer que um site sempre abra limpo?** No painel do ícone, ligue **Sempre neste site**. O Chrome pergunta se você permite o Silêncio naquele site, e só nele. Daí em diante as matérias dele abrem limpas sozinhas, sem clicar. Para ver ou tirar os sites que você escolheu, clique em **Gerenciar sites** no painel.
 
 Na barra de cima da leitura você tem:
 
@@ -69,17 +80,24 @@ O site mudou o layout e a extensão não achou o texto no lugar de sempre, entã
 **Uma matéria do Estadão abriu do jeito normal.**
 A extensão reconhece matéria do Estadão pelo endereço, e só quando o final dele tem pelo menos cinco palavras (tipo `/brasil/lula-assina-mp-que-recria-o-ministerio/`). Matéria de título bem curto, home, seção e página de colunista abrem como o site mostra.
 
+**Cliquei em Ler em silêncio e veio "Não achei uma matéria nesta página".**
+O botão só funciona em páginas de texto, como notícias, artigos e posts. Home, lista de links, loja e e-mail não viram leitura.
+
+**Liguei "Sempre neste site", mas a home do site abre normal.**
+É de propósito. Só as páginas com endereço de matéria abrem limpas sozinhas. Para as outras, use o botão.
+
 **Atualizei os arquivos e nada mudou.**
 Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensions`.
 
 **Quero tirar a extensão.**
 Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta depois.
 
-## O que mudou na versão 2.9.0
+## O que mudou na versão 3.0.0
 
-- **Estadão entrou na lista.** As matérias do Estadão (inclusive as do Acervo) abrem em leitura limpa, com fotos, legendas e a miniatura dos vídeos.
-- **Modo de reserva.** Se um site mudar o layout e a extensão não achar mais o texto no lugar de sempre, ela tenta montar a leitura sozinha a partir da própria página (o maior bloco de texto), e avisa no fim da matéria. Antes, nesse caso, ela só devolvia a página original.
-- **Mais páginas viram leitura.** Por causa do modo de reserva, algumas colunas do UOL e páginas da Folha com layout diferente, que antes abriam do jeito normal, agora também vêm limpas.
+- **Funciona em qualquer site.** Clique no ícone e em **Ler em silêncio**, ou aperte **Alt+Shift+S**. A página recarrega sem os scripts do site e vira leitura limpa.
+- **Sempre neste site.** Ligue a chave no painel do ícone e as matérias daquele site passam a abrir limpas sozinhas. Para tirar, use **Gerenciar sites**.
+- **Painel novo no ícone.** Mostra o que está acontecendo na aba, quantas coisas foram removidas e o atalho.
+- Da 2.9.0: o **Estadão** entrou na lista e o **modo de reserva** monta a leitura quando um site muda o layout.
 
 Já tinha instalado? Atualize a pasta e clique na seta circular do card em `chrome://extensions`.
 

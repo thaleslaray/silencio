@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Silêncio",
-  "version": "2.9.0",
-  "description": "Lê UOL, Folha, Globo, Estadão e New York Times em silêncio: matérias só com o texto, sem scripts, anúncios, popups nem paywall.",
+  "version": "3.0.0",
+  "description": "Notícias só com o texto, sem scripts, anúncios nem popups. Automática em UOL, Folha, Globo, Estadão e NYT; no resto, num clique.",
   "permissions": [
     "declarativeNetRequest",
+    "activeTab",
     "storage",
     "scripting",
     "browsingData"
@@ -15,16 +16,29 @@
     "*://*.nytimes.com/*",
     "*://*.estadao.com.br/*"
   ],
+  "optional_host_permissions": [
+    "*://*/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
+  "options_page": "opcoes.html",
   "action": {
     "default_title": "Silêncio",
+    "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/cinza-16.png",
       "32": "icons/cinza-32.png",
       "48": "icons/cinza-48.png",
       "128": "icons/cinza-128.png"
+    }
+  },
+  "commands": {
+    "ler-em-silencio": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Ler esta página em silêncio"
     }
   },
   "icons": {

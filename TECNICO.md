@@ -73,7 +73,84 @@ Quando o seletor de um site deixa de funcionar (o site mudou o HTML), a leitura 
 - `metaJsonLd(doc)`: lê os `script[type="application/ld+json"]` (com `@graph` e arrays) só para **metadados**: se há um objeto do tipo `Article`, `NewsArticle`, `ReportageNewsArticle`, `BlogPosting`, `LiveBlogPosting`, `AnalysisNewsArticle` ou `OpinionNewsArticle`, devolve título, imagem, autor e data. Sem JSON-LD de matéria (o g1, o ge e o O Globo não trazem), cai nos metadados OpenGraph do `<head>` (`og:type` = `article`, título, imagem, autor e data). Não lê o corpo da matéria nem nenhum outro JSON de script da página.
 - `extrairGenerico(doc, util)`: acha o contêiner com mais texto em `<p>` (soma os `<p>` de 80 caracteres ou mais, sobe até 2 níveis para juntar irmãos e, se houver um `<article>` com bem mais texto, usa o `<article>`; ignora `header`, `footer`, `nav`, `aside` e elementos cuja classe ou id tenha `comment`, `related`, `recommend`, `newsletter`, `share`, `footer`, `menu`, `ads`, `promo`, `support`, `subscri`, `banner` ou `paywall`; um wrapper de paywall que abrange mais da metade do texto é tratado como o corpo da matéria) e devolve, em ordem, parágrafos, `h2`, `h3`, citações, listas e fotos, no mesmo formato de `site.extrair()`.
 
+- `extrairReadability(doc, util, pronto)` (usada pelo **modo universal**; na reserva dos portais segue desligada): roda o Mozilla Readability numa cópia do documento (`charThreshold: 500`, `keepClasses: false`), lê o HTML devolvido num documento inerte e converte em blocos (`p`, `h2`, `h3`, `blockquote`, listas, figuras), mais título, autor, data e resumo. Descarta rótulos soltos pelo critério do genérico (curto e sem pontuação final) mais uma lista e uma regra próprias: "Continua após a publicidade", "Publicidade", "Advertisement", "Veja também:", "Leia mais", "Assine", "Siga o … no Instagram" e linhas de data soltas (", atualizado 29/11/2026 08:17"). O terceiro argumento, opcional, é um artigo que o Readability já devolveu (foto grande demais para guardar). O `leitura.js` tem o interruptor `MOTOR_RESERVA` (hoje `'generico'`); com `'readability'`, a reserva usa o Readability (e o `isProbablyReaderable` vira um segundo sinal de "é matéria", ao lado do JSON-LD), cai para `extrairGenerico` se o Readability não existir, falhar ou não achar nada, e os metadados dele só preenchem vazios (site > JSON-LD > Readability).
+
+**Motor da reserva hoje: `extrairGenerico`.** O Readability foi comparado com ele em 30 páginas salvas (seletor do site sabotado, extração normal como referência): recall médio de 76% contra 98%, porque o UOL espalha a matéria em vários blocos que o Readability não junta (recall de 0 a 63% em 7 das 8 páginas do UOL) e ele perde figuras da Folha e da Globo. Por isso não foi ligado na reserva e `vendor/` **não** entra nos `content_scripts` do `manifest.json` nem no `garantirLeitura` (são ~90 KB a mais por matéria sem nenhum efeito); o background só os injeta no modo universal. Para ligar: acrescentar `vendor/Readability.js` e `vendor/Readability-readerable.js` antes de `sites.js` no grupo `document_end` do manifest e na lista `files` de `garantirLeitura` (`background.js`), e trocar `MOTOR_RESERVA`.
+
+**`vendor/`** (arquivos originais, sem modificação, para o modo universal):
+
+| Arquivo | Origem | sha256 |
+| --- | --- | --- |
+| `Readability.js` | `@mozilla/readability` 0.6.0 | `34dcab3d0832d0019f02990eed6b6124e029e8c32b9f0c6f2550544ff8dff174` |
+| `Readability-readerable.js` | `@mozilla/readability` 0.6.0 | `a98d28805804c1986ceed470678a3f409f150ee7f1d227f8c8239c005d21de65` |
+| `LICENSE` | Apache-2.0 do pacote (Arc90 / Mozilla) | `a5b1e8181751ce05b85b7bfaa832b785e87086250a5148e679d17ca9bdcfa958` |
+
+No navegador, os dois arquivos definem as funções globais `Readability` e `isProbablyReaderable`; o `module.exports` do fim está protegido por `typeof module === "object"`.
+
 Fluxo: se o site acha a matéria, nada muda, exceto quando saem menos de 400 caracteres de texto: aí a reserva é tentada e vence se trouxer pelo menos 400 caracteres e o dobro do texto. Se o site não acha a matéria, a reserva só monta a página quando o JSON-LD diz que é matéria e ela traz pelo menos 800 caracteres em 4 parágrafos ou mais; senão a página volta sozinha para a versão original. Os campos do site (chapéu, título, autor, data) têm prioridade; o JSON-LD só preenche vazios e fornece a imagem de abertura quando a reserva não achou nenhuma foto. Na reserva, um aviso no fim da matéria diz que o layout mudou.
+
+## Modo universal (botão "Ler em silêncio" em qualquer site)
+
+Funciona em qualquer página `http(s)` que a pessoa escolher, sem permissão de site na instalação. Só **`activeTab`** (que vale para a aba depois do clique no ícone ou do atalho), `scripting`, `declarativeNetRequest` e `storage`. Não há `host_permissions` novos; o acesso permanente a um domínio vem do "Sempre neste site" (seção abaixo). Os portais continuam automáticos, com os seletores próprios; `vendor/Readability*.js` não entra nos `content_scripts`.
+
+**Entradas.** O ícone abre `popup.html` (`popup.js` pede `estado-aba` ao background e liga os botões). O atalho `Alt+Shift+S` é o comando `ler-em-silencio`, tratado em `chrome.commands.onCommand` (não é `_execute_action`, que só abriria o painel). Atalho de comando também concede `activeTab`. Sem painel, se a página não for matéria o ícone mostra "?" por 3 s.
+
+**Estado das abas** (`background.js`, tudo em `chrome.storage.session`):
+
+| Chave | Conteúdo |
+| --- | --- |
+| `foto:<tabId>` | foto da página antes de recarregar: `{tipo:'html', html}` ou, se o HTML passar de ~4 milhões de caracteres (ou a cota da session estourar), `{tipo:'artigo', artigo}` com o resultado do Readability na página viva; sempre com `ld` (`metaJsonLd`) e `removidos` |
+| `universal:<tabId>` | `{url (sem #hash), estado: 'recarregando' \| 'carregando' \| 'ativo'}` |
+| `falhou:<tabId>` | a leitura não montou; o painel mostra "falhou" uma vez e apaga |
+| `regras` / `regra-seq` | mapa `tabId -> id da regra de sessão` (ids a partir de 100000) e último id usado |
+
+**Fluxo de `lerUniversal(tab)`** (tudo serializado pela fila `emFilaUniv`):
+
+1. **Recusa** (`proibido`): URL que não é `http(s)`, Chrome Web Store, URL terminada em `.pdf`, PDF no viewer (`document.contentType`) ou falha ao injetar. Matéria de portal coberto (`HOSTS_SITES` + `ehMateria`): não faz nada, já é automático.
+2. **Foto.** Injeta `vendor/Readability-readerable.js` e `sites.js` e roda `fotoDaPagina`: `isProbablyReaderable(document)` ou JSON-LD/`og:type` de matéria; `outerHTML`; nº de anúncios (iframes e `[id^="google_ads"]`, `.adsbygoogle`, `[class*="publicidade" i]`, `[data-ad]`, sem contar duas vezes o que está dentro de outro). Se não for leitura: `nao-materia`, **nada recarrega**.
+3. **Regra de sessão** (`updateSessionRules`): `modifyHeaders` com `Content-Security-Policy: script-src 'none'` (append), `tabIds:[tabId]`, `regexFilter` da URL exata sem #hash (escapada para RE2), só `main_frame`, prioridade 1 (4 se a URL tem `?original=1`, para passar da regra 6 do `rules.json`). A anterior da aba sai na mesma chamada.
+4. **Recarrega** (`tabs.reload`, `bypassCache`). No `onUpdated` (`loading` e depois `complete` com a mesma URL) o background injeta, nesta ordem: uma função que define `window.__silencioUniversal = {foto, removidos}`, `insertCSS` de `leitura.css` (a página não precisa liberar recurso da extensão, então não há `web_accessible_resources` novo) e os arquivos `vendor/Readability.js`, `vendor/Readability-readerable.js`, `sites.js`, `leitura.js`. F5 na mesma URL remonta (a regra continua valendo; a contagem do ícone é zerada a cada `loading`).
+5. **`leitura.js`** (`iniciarUniversal`, só quando `window.__silencioUniversal` existe; nunca chama `location.replace`): `extrairReadability` no documento atual (sem scripts). Se vier menos de 800 caracteres ou menos de 4 parágrafos, extrai da foto num documento inerte (`DOMParser` + `<base href>`; ou o artigo guardado) e fica com o que tiver mais texto. Se nenhum passar, manda `universal-falhou`. Título: Readability (ou o `<h1>` contido no `<title>`) > JSON-LD > `document.title`; autor e data: JSON-LD > Readability; imagem de abertura do JSON-LD se não houver figura. Sem a nota do modo de reserva. A barra tem "Início" (home do site) e "Ver original" (mensagem `ver-original`, sem `?original=1`). Avisa o background com `leitura {removidos}`, e o ícone fica verde com o número da foto.
+6. **Limpeza.** Aba fecha, ou navega para outra URL (`info.url` diferente; só mudança de #hash é ignorada): a regra e as chaves saem. "Ver original" (painel ou barra): remove a regra e recarrega a URL limpa. `universal-falhou`: remove a regra, recarrega o original e grava `falhou:<tabId>`.
+
+**Mensagens.** `estado-aba {tabId}` devolve `{estado: 'proibido' | 'portal-materia' | 'universal-ativo' | 'falhou' | 'outro', host, contagem, total, atalho}`; `ler-universal {tabId}` devolve `{ok, motivo}`; `ver-original {tabId}` (a leitura manda sem tabId e vale a aba que enviou).
+
+**Limites conhecidos.**
+- A regra só vale para a URL exata da aba. Se o servidor redireciona o recarregamento para outra URL, a CSP não entra e a página carrega como original (a limpeza apaga a regra).
+- Páginas que só montam o texto por script voltam vazias depois do recarregamento; a leitura sai da foto (DOM como estava na tela). A foto é do DOM visível: nunca de JSON escondido em script nem de conteúdo que a página ocultou.
+- A foto não vê iframes, e o que o site corta para quem não assina continua cortado.
+- O Readability perde texto em páginas que espalham a matéria em muitos blocos (o UOL, por exemplo); por isso a reserva dos portais continua no `extrairGenerico`.
+- Páginas com `Content-Security-Policy` própria que bloqueia `insertCSS`/estilos são raras; se acontecer, a leitura sai sem estilo.
+- O atalho precisa estar livre: se `Alt+Shift+S` já pertence a outra extensão, o Chrome não o atribui (ver `chrome://extensions/shortcuts`).
+
+## Sempre neste site (leitura automática num domínio escolhido)
+
+A chave do painel liga a leitura automática para o domínio da aba (sem `www.`). Nada roda em site que a pessoa não escolheu.
+
+**Permissões.** `optional_host_permissions: ["*://*/*"]` (sem aviso na instalação) e `options_page: opcoes.html`. O painel pede só as origens do domínio, com `chrome.permissions.request` na própria volta do clique: `["*://dominio/*", "*://*.dominio/*"]` (IP e nome sem ponto, como `localhost`, só a primeira). Portais cobertos (`HOSTS_SITES`) não aparecem na chave nem são aceitos por `ligarSempre`.
+
+**Estado.** `chrome.storage.local`: `sempre` = `[{dominio, desde}]`, `sempre-ids` = `{dominio: id da regra}` e `sempre-seq` (ids a partir de 200000). `chrome.storage.session`: `sempre-pendente` = domínio que o painel está pedindo.
+
+**Ligar** (`ligarSempre`, idempotente, na fila `emFilaSempre`). O painel grava `sempre-pendente` e pede a permissão. Como o painel pode fechar quando o diálogo abre, quem configura de verdade é o background em `permissions.onAdded` (confere o pendente e as origens); se o painel continuar aberto, ele também manda `sempre-ligar` e só então mostra "ligado". `ligarSempre` confere `permissions.contains` e cria:
+
+1. **Regra dinâmica** (`updateDynamicRules`, prioridade 1, só `main_frame`, `requestDomains:[dominio]`): `modifyHeaders` com CSP `script-src 'none'` (append) nas URLs com cara de matéria. Regex (RE2, sem lookaround, `isUrlFilterCaseSensitive:false`, conferida com `isRegexSupported`): último segmento do caminho com 4+ palavras separadas por hífen, OU final `.html`/`.htm`/`.shtml`/`.ghtml`, OU data `/AAAA/MM/` no caminho. Home, seções curtas e busca não casam. `?original=1` casa na regex, mas a regra 6 do `rules.json` (allow, prioridade 3) vence a prioridade 1, e os scripts voltam.
+2. **Três scripts registrados** (`registerContentScripts`, `persistAcrossSessions`, `allFrames:false`, nas duas origens): `sempre:<dominio>:sw` (`sem-sw.js`, mundo MAIN, `document_start`), `:inicio` (`sites.js` + `sempre-inicio.js`, `document_start`: esconde a página com o mesmo `<style id="leitura-oculta">` do `content.js`, só se `urlTemCaraDeMateria`; solta sozinho depois de 10 s) e `:leitura` (`document_end`: `sempre-flag.js`, que define `window.__silencioAuto`, `vendor/Readability.js`, `vendor/Readability-readerable.js`, `sites.js`, `leitura.js`).
+3. A entrada na lista e a limpeza de Service Worker e cache das origens (`browsingData`), porque página entregue por Service Worker não recebe a CSP (a `sem-sw.js` impede registros novos). Depois a limpeza se repete uma vez por origem e por sessão do navegador, como nos portais (`limparServiceWorker` agora também vale para os domínios da lista).
+
+**Leitura automática** (`leitura.js`, `iniciarAuto`): só se `window.__silencioAuto`, o site não é portal coberto (`detectarSite()` nulo), a URL tem cara de matéria e não tem `?original=1`. Extrai com `extrairReadability` do documento atual (a página já veio sem scripts; não há foto) e monta com a mesma função do modo universal (`montarDeReadability`: título, subtítulo, autor, data, sem a nota da reserva). O CSS entra por mensagem `inserir-css` e `scripting.insertCSS` (sem `web_accessible_resources` novo). Se não passar de 800 caracteres e 4 parágrafos, ou se não for matéria (`isProbablyReaderable` falso e sem JSON-LD/`og:type`), faz `location.replace` para a URL com `?original=1`. URL sem cara de matéria: só revela. "Ver original" é um link normal para `?original=1`; "Início" vai para a origem. O contador usa os iframes e blocos de anúncio do próprio documento (pode ser 0). O painel mostra `universal-ativo` quando a barra de leitura está na aba (mensagem `estado-aba` confere o DOM) e "Ver original" do painel navega para `?original=1`.
+
+**Desligar** (`desligarSempre`, pelo painel ou por "Remover" nas opções, mensagem `sempre-desligar`): remove a regra, os scripts, a entrada da lista e a permissão (`permissions.remove`). `permissions.onRemoved` (inclusive quando a pessoa tira o acesso em `chrome://extensions`) faz a mesma limpeza, sem remover de novo.
+
+**Reconciliação** (`reconciliarSempre`, em `onInstalled` e `onStartup`): para cada domínio da lista, sem permissão: limpa tudo; com permissão: recria a regra e os scripts que faltarem. Apaga regras e scripts de domínios que não estão mais na lista. Serve também para extensão recarregada ou atualizada.
+
+**Opções** (`opcoes.html` + `opcoes.js`): lista `sempre` (atualiza com `storage.onChanged`), "Remover" e o atalho de `commands.getAll`.
+
+**Limites conhecidos.**
+- A heurística de URL erra: slug longo de página que não é matéria (lista, tag) ou matéria sem slug longo, sem `.html` e sem data (ex.: `/p/12345`) fica de fora. O custo de um falso positivo é um recarregamento a mais até `?original=1`; o de um falso negativo é a página abrir normal (o painel ainda tem "Ler em silêncio").
+- Arquivo mensal de blog (`/2026/12/`) casa na regra de data e volta ao original depois de recarregar.
+- `unregisterContentScripts` falha por inteiro se algum id não existir; por isso o código só pede os existentes.
+- Página que tem Service Worker de outra origem ou cache próprio pode ignorar a CSP até a limpeza.
+- O domínio é o da aba sem `www.`; subdomínios entram na mesma chave. Domínios como `co.uk` ou `com.br` puros não são tratados de forma especial (o painel só oferece o host da aba).
 
 ## Aviso
 
