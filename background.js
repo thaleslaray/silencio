@@ -209,7 +209,11 @@ try {
 } catch (e) {}
 
 try {
-  chrome.runtime.onInstalled.addListener(function () {
+  chrome.runtime.onInstalled.addListener(function (detalhes) {
+    // primeira instalação: abre o passo a passo (bemvindo.html). Atualização não abre nada.
+    if (detalhes && detalhes.reason === 'install') {
+      try { chrome.tabs.create({ url: chrome.runtime.getURL('bemvindo.html') }).catch(function () {}); } catch (e) {}
+    }
     iniciarTotal().catch(function () {});
     reconciliarSempre();
     try {
@@ -633,9 +637,25 @@ try {
         .then(responder, function () { responder({ ok: false, motivo: 'falhou' }); });
       return true;
     }
+    if (daExtensao && msg.tipo === 'sempre-e-ler') {
+      // "Ler em silêncio" com a chave marcada: liga o domínio e lê a aba (o onAdded pode chegar junto; ligarELer evita leitura dupla)
+      ligarELer(String(msg.dominio || ''), String(msg.host || ''), Number(msg.tabId))
+        .then(responder, function () { responder({ ok: false, motivo: 'falhou', sempre: false, lido: false }); });
+      return true;
+    }
     if (daExtensao && msg.tipo === 'sempre-desligar') {
-      emFilaSempre(function () { return desligarSempre(String(msg.dominio || ''), true); })
-        .then(responder, function () { responder({ ok: false }); });
+      // a pessoa desligou ou removeu de propósito: lembra, para o painel não voltar a propor o site
+      emFilaSempre(async function () {
+        var r = await desligarSempre(String(msg.dominio || ''), true);
+        await marcarSempreNao(String(msg.dominio || ''));
+        return r;
+      }).then(responder, function () { responder({ ok: false }); });
+      return true;
+    }
+    if (daExtensao && msg.tipo === 'sempre-nao') {
+      // painel: a pessoa desmarcou a chave proposta (marcar) ou a permissão foi negada
+      (msg.marcar === false ? desmarcarSempreNao(String(msg.dominio || '')) : marcarSempreNao(String(msg.dominio || '')))
+        .then(function () { responder({ ok: true }); }, function () { responder({ ok: false }); });
       return true;
     }
     if (msg.tipo === 'universal-falhou' && daAba) {
@@ -793,7 +813,7 @@ async function ligarSempre(dominio, hostDaAba) {
   var lista = await listaSempre();
   var ja = lista.some(function (e) { return e.dominio === dominio; });
   var estado = ja ? await estadoSempre(dominio) : null;
-  if (estado && estado.regra && estado.scripts) return { ok: true }; // já está tudo no lugar
+  if (estado && estado.regra && estado.scripts) { await desmarcarSempreNao(dominio); return { ok: true }; } // já está tudo no lugar
   var id = await idDaRegraSempre(dominio);
   await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [id], addRules: [regraSempre(dominio, id)] });
   await registrarScriptsSempre(dominio);
@@ -801,8 +821,75 @@ async function ligarSempre(dominio, hostDaAba) {
     lista.push({ dominio: dominio, desde: new Date().toISOString().slice(0, 10) });
     await chrome.storage.local.set({ sempre: lista });
   }
+  await desmarcarSempreNao(dominio);
   await limparOrigensSempre(dominio, hostDaAba ? [hostDaAba] : []);
   return { ok: true };
+}
+
+// ---- 3.1.0: "Sempre neste site" vem marcado por padrão ----
+// 'sempre-nao' (storage.local) = domínios que a pessoa recusou ou desligou de propósito: o painel não os propõe de novo.
+var filaNao = Promise.resolve();
+function emFilaNao(fn) {
+  var p = filaNao.then(fn);
+  filaNao = p.catch(function () {});
+  return p;
+}
+
+async function listaSempreNao() {
+  try {
+    var l = await chrome.storage.local.get('sempre-nao');
+    return Array.isArray(l['sempre-nao']) ? l['sempre-nao'] : [];
+  } catch (e) { return []; }
+}
+
+function marcarSempreNao(dominio) {
+  var d = normalizarDominio(dominio);
+  if (!d) return Promise.resolve();
+  return emFilaNao(async function () {
+    var lista = await listaSempreNao();
+    if (lista.indexOf(d) === -1) { lista.push(d); await chrome.storage.local.set({ 'sempre-nao': lista }); }
+  });
+}
+
+function desmarcarSempreNao(dominio) {
+  var d = normalizarDominio(dominio);
+  if (!d) return Promise.resolve();
+  return emFilaNao(async function () {
+    var lista = await listaSempreNao();
+    if (lista.indexOf(d) !== -1) await chrome.storage.local.set({ 'sempre-nao': lista.filter(function (x) { return x !== d; }) });
+  });
+}
+
+// Leituras em curso a partir de um pendente, por aba e URL: painel e permissions.onAdded chegam quase juntos e dividem a mesma leitura
+var lendoPendente = {};
+
+// Liga o domínio e lê a aba. Devolve {ok, motivo?, sempre, lido}:
+//   sempre = o domínio ficou ligado; lido = houve tentativa de leitura (aba ainda no domínio).
+async function ligarELer(dominio, host, tabId) {
+  var d = normalizarDominio(dominio);
+  var lig = await emFilaSempre(function () { return ligarSempre(d, host); });
+  if (!lig.ok) return { ok: false, motivo: lig.motivo || 'falhou', sempre: false, lido: false };
+  try { await chrome.storage.session.remove('sempre-pendente'); } catch (e) {}
+  tabId = Number(tabId);
+  var semLeitura = { ok: true, motivo: 'sem-leitura', sempre: true, lido: false };
+  if (!(tabId > 0)) return semLeitura;
+  var tab;
+  try { tab = await chrome.tabs.get(tabId); } catch (e) { return semLeitura; }
+  var h = '';
+  try { h = new URL(tab.url || '').hostname.toLowerCase(); } catch (e) {}
+  if (!(h === d || h.slice(-(d.length + 1)) === '.' + d)) return semLeitura; // a aba já foi para outro lugar
+  // A chave inclui a URL: a mesma aba lendo outra página (ou outro domínio) é outra leitura.
+  // Daqui até o registro no mapa não há await: duas chamadas nunca passam juntas.
+  var chaveLeitura = tabId + '|' + semHash(tab.url);
+  if (lendoPendente[chaveLeitura]) return lendoPendente[chaveLeitura];
+  var p = emFilaUniv(function () { return lerUniversal(tab); }).then(function (r) {
+    return { ok: !!(r && r.ok), motivo: r && r.motivo, sempre: true, lido: true };
+  });
+  lendoPendente[chaveLeitura] = p;
+  // a entrada sai logo depois que a leitura termina: quem chega atrasado (painel e onAdded não chegam juntos de verdade) ainda reaproveita a promessa
+  var limpar = function () { setTimeout(function () { if (lendoPendente[chaveLeitura] === p) delete lendoPendente[chaveLeitura]; }, 5000); };
+  p.then(limpar, limpar);
+  return p;
 }
 
 // Desliga o domínio (idempotente): regra, scripts, entrada da lista e, se pedido, a permissão
@@ -884,16 +971,36 @@ function dominioDaOrigem(o) {
   return m ? m[2] : '';
 }
 
-// O painel grava 'sempre-pendente' e pede a permissão; quando o usuário aceita, é aqui que se configura
+// O painel grava 'sempre-pendente' e pede a permissão; quando o usuário aceita, é aqui que se configura.
+// O pendente é o domínio (formato antigo, só liga) ou {dominio, host, ler, quando} (liga e lê a aba 'ler').
+var VALIDADE_PENDENTE = 120000;
 async function aoAdicionarPermissao(p) {
   var o = (p && p.origins) || [];
   if (!o.length) return;
   var s = await chrome.storage.session.get('sempre-pendente');
-  var d = s['sempre-pendente'];
-  if (!d) return;
+  var pend = s['sempre-pendente'];
+  if (!pend) return;
+  var d, host = '', ler = 0;
+  if (typeof pend === 'string') {
+    d = pend;
+  } else if (typeof pend === 'object') {
+    if (!(Date.now() - Number(pend.quando) <= VALIDADE_PENDENTE)) { // velho (ou sem data): ignora e limpa
+      await chrome.storage.session.remove('sempre-pendente');
+      return;
+    }
+    d = String(pend.dominio || '');
+    host = String(pend.host || '');
+    ler = Number(pend.ler) || 0;
+  } else {
+    return;
+  }
   var esperadas = origensDe(d);
   if (!esperadas.some(function (x) { return o.indexOf(x) !== -1; })) return;
-  var r = await ligarSempre(d);
+  if (ler > 0) {
+    ligarELer(d, host, ler).catch(function () {}); // não aguarda: a leitura recarrega a aba e não deve travar a fila do Sempre
+    return;
+  }
+  var r = await ligarSempre(d, host);
   if (r.ok) await chrome.storage.session.remove('sempre-pendente');
 }
 

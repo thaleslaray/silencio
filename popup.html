@@ -10,7 +10,7 @@
   carregando · outro · verificando · nao-materia · falhou · universal-ativo · portal-materia · proibido
   Campos preenchidos por popup.js: [data-campo="host"], [data-campo="contagem"],
   [data-campo="total"], [data-campo="atalho"], [data-campo="dominio"].
-  Chave "Sempre neste site" em body[data-sempre]: oculto (padrão) · desligado · ligado · pedindo.
+  Chave "Sempre neste site" em body[data-sempre]: oculto (padrão) · proposto (chave marcada, permissão ainda não pedida) · desligado · ligado · pedindo.
 -->
 <body data-estado="carregando" data-sempre="oculto">
   <header class="topo">
@@ -62,6 +62,7 @@
     <label class="sempre-linha" for="sempre">
       <span class="sempre-texto">
         <span class="sempre-titulo">Sempre neste site</span>
+        <span class="sempre-proposto">Ao ler, as matérias de <span data-campo="dominio"></span> passam a abrir limpas sozinhas. O Chrome pede permissão uma vez.</span>
         <span class="sempre-desligado">As matérias de <span data-campo="dominio"></span> abrem limpas sozinhas.</span>
         <span class="sempre-ligado">Ligado: as matérias de <span data-campo="dominio"></span> já abrem limpas.</span>
         <span class="sempre-pedindo">Confirme a permissão na janela do Chrome.</span>

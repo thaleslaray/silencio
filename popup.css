@@ -160,6 +160,7 @@ body[data-estado="verificando"] .principal { cursor: progress; opacity: 0.75; }
   border-top: 1px solid var(--rule);
 }
 
+body[data-sempre="proposto"] .sempre,
 body[data-sempre="desligado"] .sempre,
 body[data-sempre="ligado"] .sempre,
 body[data-sempre="pedindo"] .sempre { display: block; }
@@ -178,6 +179,7 @@ body[data-sempre="pedindo"] .sempre { display: block; }
   font-weight: 600;
 }
 
+.sempre-proposto,
 .sempre-desligado,
 .sempre-ligado,
 .sempre-pedindo {
@@ -188,6 +190,7 @@ body[data-sempre="pedindo"] .sempre { display: block; }
   overflow-wrap: anywhere;
 }
 
+body[data-sempre="proposto"] .sempre-proposto,
 body[data-sempre="desligado"] .sempre-desligado,
 body[data-sempre="ligado"] .sempre-ligado,
 body[data-sempre="pedindo"] .sempre-pedindo { display: block; }

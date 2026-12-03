@@ -152,6 +152,18 @@ A chave do painel liga a leitura automática para o domínio da aba (sem `www.`)
 - Página que tem Service Worker de outra origem ou cache próprio pode ignorar a CSP até a limpeza.
 - O domínio é o da aba sem `www.`; subdomínios entram na mesma chave. Domínios como `co.uk` ou `com.br` puros não são tratados de forma especial (o painel só oferece o host da aba).
 
+### 3.1.0: Sempre neste site marcado por padrão
+
+Num site novo a chave do painel vem marcada. Estados de `body[data-sempre]`: `oculto`, `proposto` (marcada, permissão ainda não pedida), `desligado`, `ligado`, `pedindo`. Ao abrir (`iniciarSempre`): domínio na lista `sempre` e com permissão é `ligado`; domínio em `chrome.storage.local['sempre-nao']` (array de domínios que a pessoa recusou ou desligou) é `desligado`; senão `proposto`.
+
+- **Chave:** `proposto` para `desligado` só grava em `sempre-nao` (mensagem `sempre-nao`, sem pedir permissão). `desligado` para marcado segue o fluxo antigo. `ligado` para desmarcado chama `sempre-desligar`, que também grava em `sempre-nao`. "Remover" nas opções usa a mesma mensagem, então também grava.
+- **"Ler em silêncio" em `proposto`:** na mesma volta do clique o painel grava `sempre-pendente` = `{dominio, host, ler: tabId, quando}` (`storage.session`) e chama `permissions.request`. Aceito: mensagem `sempre-e-ler` (só de página da extensão), que chama `ligarELer` e devolve `{ok, motivo, sempre, lido}`. Negado: grava em `sempre-nao`, apaga o pendente e lê só desta vez (`ler-universal`). Erro no pedido: apaga o pendente, não grava em `sempre-nao` e lê só desta vez.
+- **Background:** o Chrome pode fechar o painel quando o diálogo abre, então `permissions.onAdded` (`aoAdicionarPermissao`) também faz "ligar e ler" com o pendente objeto. Pendente string (formato antigo) só liga. Pendente objeto com `quando` mais velho que 120 s é ignorado e apagado.
+- **Sem leitura dupla:** `ligarELer(dominio, host, tabId)` liga (`ligarSempre`, idempotente, na fila do Sempre), apaga o pendente e lê a aba só se a URL dela ainda está no domínio. O mapa `lendoPendente`, com chave `tabId|URL sem hash`, guarda a promessa da leitura em curso; a segunda chamada (painel e `onAdded` quase juntos) reaproveita a mesma promessa em vez de chamar `lerUniversal` de novo. A entrada sai 5 s depois de a promessa terminar, para pegar quem chega atrasado; a URL na chave impede que outra página da mesma aba reaproveite a promessa errada. `aoAdicionarPermissao` não aguarda a leitura, para não travar a fila do Sempre durante a recarga.
+- `ligarSempre` com sucesso tira o domínio de `sempre-nao` (`marcarSempreNao` e `desmarcarSempreNao`, com fila própria e `normalizarDominio`).
+- **Boas-vindas:** `runtime.onInstalled` com `reason === 'install'` abre `bemvindo.html` (passo a passo: fixar o ícone, portais automáticos, um clique no resto, Sempre neste site). Atualização não abre nada. A página também é alcançável pelo link "Como usar" das opções. As figuras são HTML/CSS, não capturas, e seguem o tema claro/escuro.
+- O atalho Alt+Shift+S continua lendo sem painel e sem Sempre. `origensDe` não mudou: o domínio sem `www` e os subdomínios dele.
+
 ## Aviso
 
 Nas matérias, como nenhum script roda, **vídeos embutidos, comentários e login não funcionam** no modo leitura. Use **Ver original** (ou `?original=1`) para usar esses recursos. Com o script do Piano bloqueado, o login pelo Piano ID (UOL) ou pelo Globo ID também pode não funcionar fora do modo leitura; para isso, desative a extensão temporariamente em `chrome://extensions`.

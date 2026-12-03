@@ -46,7 +46,7 @@ A página recarrega sem os scripts do site e vira leitura limpa. Se a página n�
 
 Isso vale só para a aba em que você clicou. Fora dos sites da lista, o Silêncio não lê nada sem você pedir. Para mudar o atalho, digite `chrome://extensions/shortcuts` na barra de endereço.
 
-**Quer que um site sempre abra limpo?** No painel do ícone, ligue **Sempre neste site**. O Chrome pergunta se você permite o Silêncio naquele site, e só nele. Daí em diante as matérias dele abrem limpas sozinhas, sem clicar. Para ver ou tirar os sites que você escolheu, clique em **Gerenciar sites** no painel.
+**Quer que um site sempre abra limpo?** No painel do ícone, a chave **Sempre neste site** já vem marcada. Na primeira vez que você clicar em **Ler em silêncio** num site, o Chrome pergunta se você permite o Silêncio naquele site, e só nele. Se você aceitar, a página abre limpa e as próximas matérias dele abrem limpas sozinhas, sem clicar. Por exemplo: ao ler uma matéria da `super.abril.com.br`, o Chrome pergunta uma vez, e as outras matérias da Superinteressante já abrem limpas. Não quer isso num site? Desmarque a chave antes de ler, ou recuse no Chrome: a página é lida só dessa vez e o painel não propõe de novo. Para ver ou tirar os sites que você escolheu, clique em **Gerenciar sites** no painel.
 
 Na barra de cima da leitura você tem:
 
@@ -91,6 +91,11 @@ Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensio
 
 **Quero tirar a extensão.**
 Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta depois.
+
+## O que mudou na versão 3.1.0
+
+- **Sempre neste site já vem marcado.** No painel, a chave aparece ligada num site novo. Ao clicar em **Ler em silêncio**, o Chrome pede a permissão uma vez, e o site entra na lista. Se você desmarcar a chave ou recusar a permissão, o site não é proposto de novo.
+- **Passo a passo na instalação.** Ao instalar, abre uma página que mostra onde fica o ícone, como fixá-lo na barra e como ler em qualquer site. Para rever depois, abra **Gerenciar sites** e clique em **Como usar**.
 
 ## O que mudou na versão 3.0.0
 

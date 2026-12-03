@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Silêncio — como usar</title>
+  <link rel="stylesheet" href="bemvindo.css">
+</head>
+<!--
+  Abre uma vez, na instalação (background.js, runtime.onInstalled com reason "install").
+  Também fica acessível pelo link "Como usar" da página de opções.
+  bemvindo.js preenche [data-campo="atalho"] (vazio = sem atalho; a frase do atalho some).
+  As figuras são desenho em HTML/CSS (classes fig-*), não capturas: acompanham o tema claro/escuro.
+-->
+<body>
+  <main class="coluna">
+    <header class="topo">
+      <img src="icons/verde-48.png" alt="" width="32" height="32">
+      <span class="nome">Silêncio</span>
+    </header>
+
+    <h1>Notícia só com o texto.</h1>
+    <p class="lead">O Silêncio tira anúncios, popups, vídeos que tocam sozinhos e scripts de rastreamento, e deixa a matéria limpa, com letra boa de ler.</p>
+
+    <!-- 1. fixar o ícone -->
+    <section class="passo">
+      <span class="numero" aria-hidden="true">1</span>
+      <div class="corpo">
+        <h2>Deixe o ícone à vista</h2>
+        <p>O Chrome guarda extensões novas no menu da peça de quebra-cabeça, ao lado da barra de endereço. Clique na peça e no alfinete ao lado de <strong>Silêncio</strong>. O ícone passa a ficar na barra, sempre à mão.</p>
+
+        <figure class="fig fig-barra" aria-hidden="true">
+          <div class="fig-toolbar">
+            <span class="fig-endereco"></span>
+            <span class="fig-icone fig-icone-silencio"><img src="icons/cinza-32.png" alt="" width="16" height="16"></span>
+            <span class="fig-icone fig-icone-peca">
+              <svg viewBox="0 0 24 24" width="16" height="16"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>
+            </span>
+          </div>
+          <div class="fig-menu">
+            <span class="fig-menu-titulo">Extensões</span>
+            <span class="fig-menu-linha">
+              <img src="icons/cinza-32.png" alt="" width="16" height="16">
+              <span>Silêncio</span>
+              <span class="fig-alfinete">
+                <svg viewBox="0 0 24 24" width="14" height="14"><path d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z"/></svg>
+              </span>
+            </span>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- 2. portais -->
+    <section class="passo">
+      <span class="numero" aria-hidden="true">2</span>
+      <div class="corpo">
+        <h2>Nos portais, é sozinho</h2>
+        <p>Abra uma matéria de um destes sites e ela já chega limpa, sem você clicar em nada:</p>
+        <ul class="portais">
+          <li>UOL</li>
+          <li>Folha de S.Paulo</li>
+          <li>g1, ge, O Globo e Valor</li>
+          <li>Estadão</li>
+          <li>New York Times</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 3. qualquer outro site -->
+    <section class="passo">
+      <span class="numero" aria-hidden="true">3</span>
+      <div class="corpo">
+        <h2>Em qualquer outro site, um clique</h2>
+        <p>Abra a matéria, clique no ícone do Silêncio e em <strong>Ler em silêncio</strong>. A página recarrega sem os scripts do site e vira leitura limpa.</p>
+
+        <figure class="fig fig-painel" aria-hidden="true">
+          <div class="fig-pop">
+            <div class="fig-pop-topo">
+              <img src="icons/verde-32.png" alt="" width="18" height="18">
+              <span class="fig-pop-nome">Silêncio</span>
+              <span class="fig-pop-host">super.abril.com.br</span>
+            </div>
+            <div class="fig-pop-meio">
+              <span class="fig-pop-botao">Ler em silêncio</span>
+              <span class="fig-pop-apoio">A página recarrega sem os scripts do site e vira leitura limpa.</span>
+            </div>
+            <div class="fig-pop-sempre">
+              <span class="fig-pop-sempre-texto">
+                <strong>Sempre neste site</strong>
+                <span>Ao ler, as matérias de <b>super.abril.com.br</b> passam a abrir limpas sozinhas. O Chrome pede permissão uma vez.</span>
+              </span>
+              <span class="fig-chave"></span>
+            </div>
+          </div>
+        </figure>
+
+        <p>A chave <strong>Sempre neste site</strong> já vem ligada. Na primeira leitura de um site, o Chrome pede permissão para aquele site, e só para ele. Daí em diante, as matérias dele abrem limpas sozinhas, como nos portais.</p>
+        <p class="exemplo">Exemplo: você lê uma matéria da Superinteressante pelo Silêncio. A próxima matéria da Super que você abrir já chega limpa.</p>
+        <p>Quer ler só daquela vez? Desligue a chave antes de clicar em <strong>Ler em silêncio</strong>.</p>
+        <p class="com-atalho">Prefere o teclado? <kbd data-campo="atalho"></kbd> lê a página aberta sem abrir o painel.</p>
+      </div>
+    </section>
+
+    <section class="rodape">
+      <p>Para ver a página como o site fez, clique no ícone e em <strong>Ver original</strong>. Os sites que você ligou ficam em <a href="opcoes.html" id="gerenciar">Gerenciar sites</a>, onde dá para tirar qualquer um.</p>
+      <p class="fim">Pode fechar esta aba. Boa leitura.</p>
+    </section>
+  </main>
+
+  <script src="bemvindo.js"></script>
+</body>
+</html>
