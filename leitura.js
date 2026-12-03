@@ -1,6 +1,6 @@
 // Modo leitura — Silêncio (document_end)
 // Troca a página da matéria por uma versão limpa, só com o texto.
-// A configuração de cada site (UOL, Globo, NYT) vem de sites.js.
+// A configuração de cada site (UOL, Folha, Globo, NYT, Estadão) vem de sites.js.
 (function () {
   'use strict';
 
@@ -47,17 +47,11 @@
     // b) endereço da página original (sem leitura)
     urlOriginal = location.href.replace(/#.*$/, '') + (location.search ? '&' : '?') + 'original=1';
 
-    // c) tem cara de matéria pela URL, mas o conteúdo não é matéria (página de seção com nome de arquivo):
-    //    volta sozinho pra versão original, com scripts, sem mostrar nada quebrado
-    if (!site.temMateria(document)) {
-      location.replace(urlOriginal);
-      return;
-    }
-
-    // d) extrai tudo ANTES de apagar qualquer coisa
+    // c) extrai tudo ANTES de apagar qualquer coisa. Se o seletor do site não acha a matéria, ou acha quase nada,
+    //    tenta a reserva genérica (JSON-LD + maior bloco de parágrafos); sem ela, volta pra versão original, com scripts.
     var m = site.meta;
     var chapeu = m.chapeu ? textoDe(document, m.chapeu) : '';
-    var titulo = (m.titulo ? textoDe(document, m.titulo) : '') || textoDe(document, 'h1') || (document.title || '').trim();
+    var titulo = (m.titulo ? textoDe(document, m.titulo) : '') || textoDe(document, 'h1');
     var subtitulo = m.subtitulo ? textoDe(document, m.subtitulo) : '';
     var autor = m.autor ? textoDe(document, m.autor) : '';
     var origem = m.origem ? textoDe(document, m.origem) : '';
@@ -66,7 +60,64 @@
     var dataIso = elData ? (elData.getAttribute('datetime') || '') : '';
 
     var removidos = site.contarRemovidos(document);
-    var blocos = site.extrair(document, util);
+    var blocos;
+    var ld = null;
+    var reserva = false;
+
+    // Reserva: devolve os blocos genéricos (ou null) e guarda o JSON-LD em ld
+    var tentarReserva = function () {
+      try {
+        ld = metaJsonLd(document);
+        if (!ld || !ld.ehMateria) return null;
+        return extrairGenerico(document, util);
+      } catch (e) {
+        return null;
+      }
+    };
+
+    if (site.temMateria(document)) {
+      blocos = site.extrair(document, util);
+      // matéria quase vazia: o layout pode ter mudado; usa a reserva se ela trouxer pelo menos o dobro de texto
+      var textoNormal = textoDosBlocos(blocos);
+      if (textoNormal < 400) {
+        var alt = tentarReserva();
+        var textoAlt = alt ? textoDosBlocos(alt) : 0;
+        if (alt && textoAlt >= 400 && textoAlt >= textoNormal * 2) {
+          blocos = alt;
+          reserva = true;
+        }
+      }
+    } else {
+      // tem cara de matéria pela URL, mas o conteúdo não é do site: só vira leitura se o JSON-LD diz que é matéria
+      // e a reserva acha texto de verdade; senão volta sozinho pra versão original
+      var gen = tentarReserva();
+      if (gen && textoDosBlocos(gen) >= 800 && contarParagrafos(gen) >= 4) {
+        blocos = gen;
+        reserva = true;
+      } else {
+        location.replace(urlOriginal);
+        return;
+      }
+    }
+
+    // a reserva só preenche o que o site não deu; os campos do site têm prioridade
+    if (reserva) {
+      if (!titulo && ld && ld.titulo) titulo = ld.titulo;
+      if (!autor && ld && ld.autor) autor = ld.autor;
+      if (!dataTexto && !dataIso && ld && ld.data) {
+        dataIso = ld.data;
+        dataTexto = formatarData(ld.data);
+      }
+      var temFigura = false;
+      for (var bi = 0; bi < blocos.length; bi++) if (blocos[bi].tipo === 'figura') { temFigura = true; break; }
+      var imagemLd = (!temFigura && ld && ld.imagem) ? urlSegura(ld.imagem) : '';
+      if (imagemLd) blocos.unshift({ tipo: 'figura', src: imagemLd, alt: titulo, legenda: '', credito: '' });
+      blocos.push({
+        tipo: 'nota',
+        texto: 'Leitura montada pelo modo de reserva: o layout deste site mudou e algumas partes podem ter ficado de fora.'
+      });
+    }
+    titulo = titulo || (document.title || '').trim();
 
     // e) reconstrói o documento
     montarPagina({
@@ -142,6 +193,39 @@
   }
 
   // ---------- funções auxiliares ----------
+
+  // Soma dos caracteres de texto dos blocos (parágrafos, títulos, citações e itens de lista)
+  function textoDosBlocos(blocos) {
+    var total = 0;
+    for (var i = 0; i < blocos.length; i++) {
+      var b = blocos[i];
+      if (b.itens) {
+        for (var j = 0; j < b.itens.length; j++) total += semTags(b.itens[j]).length;
+      } else if (b.html && (b.tipo === 'p' || b.tipo === 'h2' || b.tipo === 'h3' || b.tipo === 'blockquote')) {
+        total += semTags(b.html).length;
+      }
+    }
+    return total;
+  }
+
+  function contarParagrafos(blocos) {
+    var n = 0;
+    for (var i = 0; i < blocos.length; i++) if (blocos[i].tipo === 'p') n++;
+    return n;
+  }
+
+  function semTags(html) {
+    return String(html || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  // "2026-12-03T12:30:29-03:00" -> "3 de dezembro de 2026"; se não der, devolve o texto como veio
+  function formatarData(iso) {
+    try {
+      var d = new Date(iso);
+      if (!isNaN(d.getTime())) return d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
+    } catch (e) {}
+    return String(iso || '');
+  }
 
   function textoDe(doc, seletor) {
     var el = doc.querySelector(seletor);

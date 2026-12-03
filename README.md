@@ -16,6 +16,7 @@ Basicamente: você clica numa matéria, e em vez daquela confusão, aparece uma 
 | **UOL** | Matérias e colunas viram leitura limpa. A home abre sem anúncio. |
 | **Folha de S.Paulo** | Matérias e colunas viram leitura limpa. |
 | **Globo** (g1, ge, O Globo, gshow, revistas) | Matérias e posts de blog viram leitura limpa. A home abre sem anúncio. |
+| **Estadão** | Matérias (inclusive as do Acervo) viram leitura limpa. |
 | **New York Times** | Matérias e blogs ao vivo viram leitura limpa. A home abre sem anúncio. |
 
 Nos outros sites, a extensão não faz nada.
@@ -68,11 +69,10 @@ Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensio
 **Quero tirar a extensão.**
 Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta depois.
 
-## O que mudou na versão 2.8.0
+## O que mudou na versão 2.9.0
 
-- **Saiu o resumo pela IA.** Ele carregava um modelo de 4 GB do Chrome e deixava o computador lento, às vezes travado. Sem ele, a extensão ficou leve.
-- **Menos trabalho escondido.** A limpeza que a extensão faz nos sites agora roda uma vez por site enquanto o Chrome estiver aberto, e não a cada página.
-- **Fotos que sumiam voltaram:** a primeira foto das galerias da Folha, a imagem de abertura do NYT quando ela é um vídeo curto, a miniatura dos vídeos da Globo (com o selo **▶ Vídeo**) e fotos no meio do texto do UOL.
+- **Estadão entrou na lista.** As matérias do Estadão (inclusive as do Acervo) abrem em leitura limpa, com fotos, legendas e a miniatura dos vídeos.
+- **Modo de reserva.** Se um site mudar o layout e a extensão não achar mais o texto no lugar de sempre, ela tenta montar a leitura sozinha a partir da própria página (o maior bloco de texto), e avisa no fim da matéria. Antes, nesse caso, ela só devolvia a página original.
 
 Já tinha instalado? Atualize a pasta e clique na seta circular do card em `chrome://extensions`.
 

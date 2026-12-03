@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Silêncio",
-  "version": "2.8.1",
-  "description": "Lê UOL, Folha, Globo e New York Times em silêncio: matérias só com o texto, sem scripts, anúncios, popups nem paywall.",
+  "version": "2.9.0",
+  "description": "Lê UOL, Folha, Globo, Estadão e New York Times em silêncio: matérias só com o texto, sem scripts, anúncios, popups nem paywall.",
   "permissions": [
     "declarativeNetRequest",
     "storage",
@@ -12,7 +12,8 @@
   "host_permissions": [
     "*://*.uol.com.br/*",
     "*://*.globo.com/*",
-    "*://*.nytimes.com/*"
+    "*://*.nytimes.com/*",
+    "*://*.estadao.com.br/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -49,7 +50,8 @@
       "matches": [
         "*://*.uol.com.br/*",
         "*://*.globo.com/*",
-        "*://*.nytimes.com/*"
+        "*://*.nytimes.com/*",
+        "*://*.estadao.com.br/*"
       ]
     }
   ],
@@ -58,7 +60,8 @@
       "matches": [
         "*://*.uol.com.br/*",
         "*://*.globo.com/*",
-        "*://*.nytimes.com/*"
+        "*://*.nytimes.com/*",
+        "*://*.estadao.com.br/*"
       ],
       "run_at": "document_start",
       "all_frames": false,
@@ -71,7 +74,8 @@
       "matches": [
         "*://*.uol.com.br/*",
         "*://*.globo.com/*",
-        "*://*.nytimes.com/*"
+        "*://*.nytimes.com/*",
+        "*://*.estadao.com.br/*"
       ],
       "run_at": "document_start",
       "all_frames": false,
@@ -87,7 +91,8 @@
       "matches": [
         "*://*.uol.com.br/*",
         "*://*.globo.com/*",
-        "*://*.nytimes.com/*"
+        "*://*.nytimes.com/*",
+        "*://*.estadao.com.br/*"
       ],
       "run_at": "document_end",
       "all_frames": false,

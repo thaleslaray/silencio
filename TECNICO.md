@@ -2,7 +2,7 @@
 
 Este arquivo explica como a extensão funciona por dentro. Se você só quer instalar e usar, leia o [README](README.md).
 
-Extensão do Chrome (Manifest V3) que abre as matérias do **UOL**, da **Folha de S.Paulo**, do **grupo Globo** (globo.com, g1, ge, O Globo, gshow etc.) e do **New York Times** em um modo leitura, estilo Leitor do Safari: só o texto, sem scripts, anúncios, popups nem paywall.
+Extensão do Chrome (Manifest V3) que abre as matérias do **UOL**, da **Folha de S.Paulo**, do **grupo Globo** (globo.com, g1, ge, O Globo, gshow etc.), do **Estadão** e do **New York Times** em um modo leitura, estilo Leitor do Safari: só o texto, sem scripts, anúncios, popups nem paywall.
 
 ## Sites cobertos
 
@@ -12,10 +12,11 @@ Extensão do Chrome (Manifest V3) que abre as matérias do **UOL**, da **Folha d
 | Folha de S.Paulo | `*.folha.uol.com.br` | `.shtml` |
 | Globo | `*.globo.com` (g1, ge, oglobo, gshow, revistas…) | `.ghtml` |
 | New York Times | `*.nytimes.com` | `.html` e blogs ao vivo em `/live/…` |
+| Estadão | `*.estadao.com.br` | `/<seção>/…/<slug>/`, com slug de 5 palavras ou mais e barra no fim |
 
-**Não há padrão de URL por site.** Uma regra só, para todos: endereço que termina em `.htm`, `.ghtm`, `.html`, `.shtml` ou `.ghtml` (ou `/live/` no NYT) é tratado como possível matéria. Quem decide se é matéria mesmo é o **conteúdo** da página (`temMateria` em `sites.js`): se não houver corpo de texto, a página volta sozinha para a versão original, com scripts. Homes e páginas de seção não terminam assim e ficam de fora.
+**UOL, Folha, Globo e NYT não têm padrão de URL por site.** Uma regra só: endereço que termina em `.htm`, `.ghtm`, `.html`, `.shtml` ou `.ghtml` (ou `/live/` no NYT) é tratado como possível matéria. Quem decide se é matéria mesmo é o **conteúdo** da página (`temMateria` em `sites.js`): se não houver corpo de texto, a página volta sozinha para a versão original, com scripts. Homes e páginas de seção não terminam assim e ficam de fora. O **Estadão** é a exceção, porque suas URLs não têm extensão: o padrão é `/<seção>/…/<slug>/`, com o slug final de pelo menos 5 palavras separadas por hífen (`sites.js`, `MATERIA_ESTADAO`; a regra 5 do `rules.json` e o `background.js` usam o mesmo critério). Home, seção e colunista (`/economia/pedro-fernando-nery/`) têm slug curto e não casam; as matérias do Acervo (`/acervo/…`) casam, e é desejado, porque são matérias de texto comum.
 
-A configuração de cada site (seletores de título, chapéu, autor, data, corpo e imagens; contagem de anúncios) fica em `sites.js`. Para cobrir outro site, basta acrescentar um objeto a `SITES` e o domínio em `manifest.json` e `rules.json`.
+A configuração de cada site (seletores de título, chapéu, autor, data, corpo e imagens; contagem de anúncios) fica em `sites.js`. Para cobrir outro site, basta acrescentar um objeto a `SITES` e o domínio em `manifest.json`, `rules.json` e `background.js`.
 
 ## O que faz
 
@@ -57,6 +58,22 @@ A contagem da aba volta a zero quando você navega para outra página. A contage
 - Sem assinatura, o NYT só entrega o **início** das matérias. A leitura mostra o que veio e acrescenta no fim um aviso de que o restante só aparece na página original, com login. Nos blogs ao vivo, um aviso diz que as atualizações novas só aparecem na página original, porque chegam por script.
 - Gráficos interativos (`InteractiveBlock`) e espaços de anúncio do corpo da matéria são ignorados. Vídeos curtos (`VideoBlock`) viram a imagem de capa do vídeo (atributo `poster`), com o selo "Vídeo" e link para a página original.
 - A **home** (`www.nytimes.com`) e as páginas de seção **não** recebem a trava de scripts (não foi possível confirmar que renderizam sem script). Ali valem só o bloqueio de domínios de anúncio e rastreio (Datadog, Geoedge, media.net etc.) e o CSS que esconde anúncios, o banner de cookies e a parede "Create a free account". `static01.nyt.com` (imagens e CSS) não é bloqueado.
+
+### Estadão
+
+- **Matérias**: o texto sai de `p[data-component-name="paragraph"]` e dos blocos `multi-paragraph` (cujos `<p>` ficam em `div.paragraph`), no contêiner `.news-body`. Entram também intertítulos (`h3`), listas, citações e fotos (`figure`, com a URL boa em `data-srcset`, legenda e crédito `Foto: …`). Ficam de fora anúncios (`.ads-container`), listas "leia também" (`link-list`), widgets "em alta", o resumo por IA, tags, rodapé de compartilhamento e embeds que exigem script. Vídeos viram a miniatura com o selo "Vídeo".
+- **Assinantes**: o texto das matérias marcadas como exclusivas já vem completo no HTML; a leitura mostra o que o servidor entregou. A rede bloqueia o script do paywall (`assets.estadao.com.br/pw-zephr/`) e o domínio `zephr.com`.
+- **Contador**: espaços de anúncio (`.ads-container`) mais 1 pela integração de paywall.
+- A **home** e as páginas de seção **não** recebem a trava de scripts; valem só o bloqueio de domínios de anúncio e rastreio.
+
+## Modo de reserva
+
+Quando o seletor de um site deixa de funcionar (o site mudou o HTML), a leitura não desiste logo. `leitura.js` usa duas funções de `sites.js`:
+
+- `metaJsonLd(doc)`: lê os `script[type="application/ld+json"]` (com `@graph` e arrays) só para **metadados**: se há um objeto do tipo `Article`, `NewsArticle`, `ReportageNewsArticle`, `BlogPosting`, `LiveBlogPosting`, `AnalysisNewsArticle` ou `OpinionNewsArticle`, devolve título, imagem, autor e data. Sem JSON-LD de matéria (o g1, o ge e o O Globo não trazem), cai nos metadados OpenGraph do `<head>` (`og:type` = `article`, título, imagem, autor e data). Não lê o corpo da matéria nem nenhum outro JSON de script da página.
+- `extrairGenerico(doc, util)`: acha o contêiner com mais texto em `<p>` (soma os `<p>` de 80 caracteres ou mais, sobe até 2 níveis para juntar irmãos e, se houver um `<article>` com bem mais texto, usa o `<article>`; ignora `header`, `footer`, `nav`, `aside` e elementos cuja classe ou id tenha `comment`, `related`, `recommend`, `newsletter`, `share`, `footer`, `menu`, `ads`, `promo`, `support`, `subscri`, `banner` ou `paywall`; um wrapper de paywall que abrange mais da metade do texto é tratado como o corpo da matéria) e devolve, em ordem, parágrafos, `h2`, `h3`, citações, listas e fotos, no mesmo formato de `site.extrair()`.
+
+Fluxo: se o site acha a matéria, nada muda, exceto quando saem menos de 400 caracteres de texto: aí a reserva é tentada e vence se trouxer pelo menos 400 caracteres e o dobro do texto. Se o site não acha a matéria, a reserva só monta a página quando o JSON-LD diz que é matéria e ela traz pelo menos 800 caracteres em 4 parágrafos ou mais; senão a página volta sozinha para a versão original. Os campos do site (chapéu, título, autor, data) têm prioridade; o JSON-LD só preenche vazios e fornece a imagem de abertura quando a reserva não achou nenhuma foto. Na reserva, um aviso no fim da matéria diz que o layout mudou.
 
 ## Aviso
 

@@ -78,7 +78,7 @@
       ]
     },
     "condition": {
-      "regexFilter": "^https://([a-z0-9-]+\\.)*(uol\\.com\\.br|globo\\.com|nytimes\\.com)/([^?#]*\\.[gs]?html?|live/[^?#]+)([?#]|$)",
+      "regexFilter": "^https://(([a-z0-9-]+\\.)*(uol\\.com\\.br|globo\\.com|nytimes\\.com)/([^?#]*\\.[gs]?html?|live/[^?#]+)|([a-z0-9-]+\\.)*estadao\\.com\\.br/([^/?#]+/)+[a-z0-9]+(-[a-z0-9]+){4,}/)([?#]|$)",
       "resourceTypes": [
         "main_frame",
         "sub_frame",
@@ -110,7 +110,8 @@
       "initiatorDomains": [
         "uol.com.br",
         "globo.com",
-        "nytimes.com"
+        "nytimes.com",
+        "estadao.com.br"
       ],
       "resourceTypes": [
         "script",
@@ -167,7 +168,17 @@
         "dd.nytimes.com",
         "a1.nyt.com",
         "geoedge.be",
-        "media.net"
+        "media.net",
+        "chartbeat.net",
+        "ebxcdn.com",
+        "navdmp.com",
+        "evgnet.com",
+        "go-mpulse.net",
+        "ivcbrasil.org.br",
+        "simpleads.com.br",
+        "debugbear.com",
+        "estadao-bi-ga360.appspot.com",
+        "zephr.com"
       ]
     }
   },
@@ -217,7 +228,7 @@
       "type": "block"
     },
     "condition": {
-      "regexFilter": "^https://([a-z0-9-]+\\.)*(globo\\.com|uol\\.com\\.br|nytimes\\.com)/(sw|service-worker|OneSignalSDKWorker)[^/]*\\.js",
+      "regexFilter": "^https://([a-z0-9-]+\\.)*(globo\\.com|uol\\.com\\.br|nytimes\\.com|estadao\\.com\\.br)/(sw|service-worker|OneSignalSDKWorker)[^/]*\\.js",
       "resourceTypes": [
         "script",
         "other",
@@ -239,6 +250,23 @@
       ],
       "initiatorDomains": [
         "uol.com.br"
+      ]
+    }
+  },
+  {
+    "id": 15,
+    "priority": 2,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||assets.estadao.com.br/pw-zephr/",
+      "resourceTypes": [
+        "script",
+        "xmlhttprequest"
+      ],
+      "initiatorDomains": [
+        "estadao.com.br"
       ]
     }
   }

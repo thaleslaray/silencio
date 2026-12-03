@@ -1,9 +1,13 @@
-// Configuração por site (UOL, Globo, NYT). Carregado antes de content.js e leitura.js.
+// Configuração por site (UOL, Folha, Globo, NYT, Estadão). Carregado antes de content.js e leitura.js.
 // Os dois compartilham o escopo global do mundo isolado, então SITES fica visível neles.
 
 // Qualquer página com cara de arquivo de matéria (.htm, .ghtm, .html, .shtml, .ghtml) ou /live/ do NYT.
 // Não descreve URL por site: quem decide se é matéria mesmo é temMateria(), olhando o conteúdo.
 var MATERIA_GENERICA = /(\.[gs]?html?$)|(^\/live\/.+)/;
+
+// Estadão não usa extensão de arquivo: a matéria é /<seção>/.../<slug>/, com o slug de pelo menos 5 palavras ligadas por hífen
+// e barra no fim. Seção, colunista e home têm slug curto e ficam de fora. Mesmo critério da regra 5 do rules.json e do background.js.
+var MATERIA_ESTADAO = /^\/([^\/?#]+\/)+[a-z0-9]+(-[a-z0-9]+){4,}\/$/i;
 
 var SITES = (function () {
   // Os blocos do corpo são montados com o util que o leitura.js passa pra extrair()
@@ -525,7 +529,118 @@ var SITES = (function () {
     }
   };
 
-  return [folha, uol, globo, nyt];
+  // ---------- Estadão (www.estadao.com.br) ----------
+  // O HTML do servidor já traz o texto inteiro, mesmo nas matérias marcadas como exclusivas para assinantes.
+  var estadao = {
+    nome: 'Estadão',
+    home: 'https://www.estadao.com.br/',  // link 'Início' da barra do modo leitura
+    host: /(^|\.)estadao\.com\.br$/,
+    materia: MATERIA_ESTADAO,
+    temMateria: function (doc) {
+      return !!doc.querySelector('p[data-component-name="paragraph"]');
+    },
+    meta: {
+      chapeu: '.breadcrumb-noticia div:last-child > a',  // última migalha: a seção (Brasil, Acervo…)
+      titulo: '.container-news-informs h1',
+      subtitulo: '.container-news-informs h2',
+      autor: '.authors-noticia .names',
+      origem: '',
+      data: '.authors-noticia .principal-dates time'  // a primeira é a publicação; a segunda, a atualização
+    },
+    // Espaços de anúncio (.ads-container) + 1 se a página trazia a integração de paywall
+    contarRemovidos: function (doc) {
+      var n = doc.querySelectorAll('.ads-container').length;
+      if (doc.querySelector('[data-paywall-wrapper], script[data-integration="paywallScript"]')) n += 1;
+      return n;
+    },
+    // Percorre o corpo da notícia na ordem do documento
+    extrair: function (doc, util) {
+      var blocos = [];
+      var corpo = doc.querySelector('.news-body') || doc.querySelector('#content');
+      if (!corpo) return blocos;
+
+      function limpo(el) {
+        return (el.textContent || '').replace(/\s+/g, ' ').trim();
+      }
+
+      // As imagens carregam preguiçosamente: a URL boa está em data-srcset (src é um GIF vazio)
+      function imagemDe(img) {
+        if (!img) return '';
+        var src = util.melhorImagemSrcset(img.getAttribute('data-srcset') || img.getAttribute('srcset') || '');
+        if (!src) src = img.getAttribute('data-src') || img.getAttribute('src') || '';
+        return util.urlSegura(src);
+      }
+
+      // Blocos de figura: <figure> com <img> e <figcaption> (texto + <span>Foto: crédito</span>)
+      function figuraDe(fig) {
+        var img = fig.querySelector('img');
+        var src = imagemDe(img);
+        if (!src) return null;
+        var legenda = '';
+        var credito = '';
+        var cap = fig.querySelector('figcaption');
+        if (cap) {
+          var sp = cap.querySelector('span');
+          credito = sp ? limpo(sp) : '';
+          legenda = limpo(cap);
+          if (credito && legenda.slice(-credito.length) === credito) legenda = legenda.slice(0, -credito.length).trim();
+        }
+        return { tipo: 'figura', src: src, alt: img.getAttribute('alt') || '', legenda: legenda, credito: credito };
+      }
+
+      // Vídeo: o player precisa de script, então fica a miniatura (img.thumb) com título e descrição
+      function videoDe(bloco) {
+        var src = imagemDe(bloco.querySelector('img.thumb') || bloco.querySelector('img'));
+        if (!src) return null;
+        var tit = bloco.querySelector('.headlines');
+        var desc = bloco.querySelector('.description');
+        var t = tit ? limpo(tit) : '';
+        var d = desc ? limpo(desc) : '';
+        var legenda = [t, d].filter(Boolean).join(' — ');
+        return { tipo: 'figura', video: true, src: src, alt: t, legenda: legenda, credito: '' };
+      }
+
+      // Listas "leia também", anúncios, widgets "em alta", resumo por IA e embeds que precisam de script
+      var IGNORAR = /(^|\s)(ads-container|house-ads-container|link-list-wrapper|link-list-title|embed-container-lazy|container-em-alta|news-block)(\s|$)|ResumoDeNoticia/;
+
+      // emMulti: dentro de um multi-paragraph os <p> vêm sem data-component-name
+      function percorrer(pai, emMulti) {
+        var filhos = pai.children;
+        for (var i = 0; i < filhos.length; i++) {
+          var el = filhos[i];
+          var tag = el.tagName.toLowerCase();
+          if (tag === 'script' || tag === 'style' || tag === 'svg' || tag === 'button' || tag === 'iframe') continue;
+          var cls = (typeof el.className === 'string') ? el.className : '';
+          if (IGNORAR.test(cls)) continue;
+          var comp = el.getAttribute('data-component-name') || '';
+
+          if (tag === 'p') {
+            if ((comp === 'paragraph' || emMulti) && util.temTexto(el)) blocos.push({ tipo: 'p', html: util.sanitizar(el) });
+          } else if (tag === 'h2' || tag === 'h3' || tag === 'blockquote') {
+            if (util.temTexto(el)) blocos.push({ tipo: tag, html: util.sanitizar(el) });
+          } else if (tag === 'ul' || tag === 'ol') {
+            if (el.querySelector('[data-component-name="link-list"]')) continue;
+            var lista = util.lista(el);
+            if (lista) blocos.push(lista);
+          } else if (tag === 'figure') {
+            var f = figuraDe(el);
+            if (f) blocos.push(f);
+          } else if (/(^|\s)container-video-noticia(\s|$)/.test(cls)) {
+            var v = videoDe(el);
+            if (v) blocos.push(v);
+          } else {
+            // wrappers (multi-paragraph, .paragraph, intertítulo, lista, uva-container…): desce na mesma ordem
+            percorrer(el, emMulti || comp === 'multi-paragraph');
+          }
+        }
+      }
+
+      percorrer(corpo, false);
+      return blocos;
+    }
+  };
+
+  return [folha, uol, globo, nyt, estadao];
 })();
 
 // Devolve o site cujo host casa com o endereço atual, ou null
@@ -534,4 +649,213 @@ function detectarSite() {
     if (SITES[i].host.test(location.hostname)) return SITES[i];
   }
   return null;
+}
+
+// ---------- Reserva genérica (quando os seletores do site deixam de achar a matéria) ----------
+// Só reorganiza o que já está visível no HTML entregue. O JSON-LD é lido apenas para metadados (tipo, título, imagem, autor, data).
+
+var TIPOS_MATERIA_LD = ['Article', 'NewsArticle', 'ReportageNewsArticle', 'BlogPosting', 'LiveBlogPosting', 'AnalysisNewsArticle', 'OpinionNewsArticle'];
+
+// Procura no JSON-LD da página um objeto de matéria (ou, na falta, og:type = article). Devolve {ehMateria, titulo, imagem, autor, data} ou null.
+function metaJsonLd(doc) {
+  function nomes(v) {
+    if (!v) return [];
+    if (typeof v === 'string') return [v];
+    if (Array.isArray(v)) return v.reduce(function (acc, x) { return acc.concat(nomes(x)); }, []);
+    if (typeof v === 'object') return nomes(v.name);
+    return [];
+  }
+  function urlDe(v) {
+    if (!v) return '';
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v)) {
+      for (var i = 0; i < v.length; i++) { var u = urlDe(v[i]); if (u) return u; }
+      return '';
+    }
+    if (typeof v === 'object') return urlDe(v.url || v.contentUrl);
+    return '';
+  }
+  function ehTipoMateria(t) {
+    var tipos = Array.isArray(t) ? t : [t];
+    for (var i = 0; i < tipos.length; i++) if (TIPOS_MATERIA_LD.indexOf(tipos[i]) !== -1) return true;
+    return false;
+  }
+  // todos os objetos, incluindo @graph e arrays, em ordem
+  function achatar(no, saida, prof) {
+    if (!no || typeof no !== 'object' || prof > 6) return;
+    if (Array.isArray(no)) {
+      for (var i = 0; i < no.length; i++) achatar(no[i], saida, prof + 1);
+      return;
+    }
+    saida.push(no);
+    if (no['@graph']) achatar(no['@graph'], saida, prof + 1);
+  }
+
+  var scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+  for (var s = 0; s < scripts.length; s++) {
+    var json;
+    try { json = JSON.parse(scripts[s].textContent || ''); } catch (e) { continue; }
+    var objetos = [];
+    achatar(json, objetos, 0);
+    for (var o = 0; o < objetos.length; o++) {
+      var obj = objetos[o];
+      if (!ehTipoMateria(obj['@type'])) continue;
+      return {
+        ehMateria: true,
+        titulo: String(obj.headline || obj.name || '').replace(/\s+/g, ' ').trim(),
+        imagem: urlDe(obj.image),
+        autor: nomes(obj.author).map(function (n) { return String(n).replace(/\s+/g, ' ').trim(); }).filter(Boolean).join(', '),
+        data: typeof obj.datePublished === 'string' ? obj.datePublished : ''
+      };
+    }
+  }
+
+  // Sem JSON-LD de matéria (o g1, o ge e o O Globo não trazem): cai nos metadados OpenGraph, que também são só
+  // metadados (og:type = article, título, imagem, autor e data publicados no <head>).
+  function meta(sel) {
+    var m = doc.querySelector(sel);
+    return m ? String(m.getAttribute('content') || '').replace(/\s+/g, ' ').trim() : '';
+  }
+  if (/^article$/i.test(meta('meta[property="og:type"]'))) {
+    var autorMeta = meta('meta[name="author"]') || meta('meta[property="article:author"]');
+    return {
+      ehMateria: true,
+      titulo: meta('meta[property="og:title"]'),
+      imagem: meta('meta[property="og:image"]'),
+      autor: /^https?:/i.test(autorMeta) ? '' : autorMeta,
+      data: meta('meta[property="article:published_time"]')
+    };
+  }
+  return null;
+}
+
+// Acha o contêiner com mais texto em <p> e devolve os blocos no mesmo formato de site.extrair().
+function extrairGenerico(doc, util) {
+  var blocos = [];
+  var body = doc.body;
+  if (!body) return blocos;
+
+  var RUIM_FORTE = /comment|related|recommend|newsletter|share|footer|menu|promo|support|subscri|banner|(^|[^a-z])ads?([^a-z]|$)/i;
+  var RUIM_PAYWALL = /paywall/i;
+  var TAGS_FORA = /^(header|footer|nav|aside)$/;
+
+  function tamanho(el) { return (el.textContent || '').replace(/\s+/g, ' ').trim().length; }
+  function ps80(raiz) {
+    var soma = 0;
+    var ps = raiz.querySelectorAll('p');
+    for (var i = 0; i < ps.length; i++) { var t = tamanho(ps[i]); if (t >= 80) soma += t; }
+    return soma;
+  }
+
+  // Um wrapper "paywall" que abrange a maior parte do texto é o corpo da matéria (ex.: -paywall-parent), não um aviso
+  var totalGeral = -1;
+  var maioria = new Map();
+  function abrangeMaioria(el) {
+    if (totalGeral < 0) totalGeral = ps80(body);
+    if (!maioria.has(el)) maioria.set(el, ps80(el) >= totalGeral * 0.5);
+    return maioria.get(el);
+  }
+
+  var ruimCache = new Map();
+  function excluido(el) {
+    var visitados = [];
+    var res = false;
+    for (var a = el; a && a !== body && a.nodeType === 1; a = a.parentElement) {
+      if (ruimCache.has(a)) { res = ruimCache.get(a); break; }
+      visitados.push(a);
+      if (TAGS_FORA.test(a.tagName.toLowerCase())) { res = true; break; }
+      var rotulo = (a.getAttribute('class') || '') + ' ' + (a.id || '');
+      if (RUIM_FORTE.test(rotulo)) { res = true; break; }
+      if (RUIM_PAYWALL.test(rotulo) && !abrangeMaioria(a)) { res = true; break; }
+    }
+    // o resultado vale para o elemento e para os ancestrais visitados até onde o veredito foi decidido
+    for (var v = 0; v < visitados.length; v++) if (res) ruimCache.set(visitados[v], true);
+    if (!res && !ruimCache.has(el)) ruimCache.set(el, false);
+    return res;
+  }
+
+  // 1) pontua os pais dos <p> longos
+  var pontos = new Map();
+  var todos = body.querySelectorAll('p');
+  for (var i = 0; i < todos.length; i++) {
+    var p = todos[i];
+    var t = tamanho(p);
+    if (t < 80 || !p.parentElement || excluido(p)) continue;
+    pontos.set(p.parentElement, (pontos.get(p.parentElement) || 0) + t);
+  }
+  if (!pontos.size) return blocos;
+
+  // 2) para cada pai pontuado, sobe até 2 níveis para juntar irmãos (um <p> por wrapper é comum): escolhe o nível
+  //    mais baixo que já tem pelo menos 90% do texto que o nível mais alto alcança. Vence o pai com mais texto.
+  function subtotal(raiz) {
+    var soma = 0;
+    pontos.forEach(function (v, el) { if (raiz.contains(el)) soma += v; });
+    return soma;
+  }
+  var atual = null;
+  var atualSoma = 0;
+  pontos.forEach(function (v, pai0) {
+    var niveis = [pai0];
+    for (var nivel = 0; nivel < 2; nivel++) {
+      var pai = niveis[niveis.length - 1].parentElement;
+      if (!pai || pai === body || pai === doc.documentElement) break;
+      if (TAGS_FORA.test(pai.tagName.toLowerCase()) || excluido(pai)) break;
+      niveis.push(pai);
+    }
+    var somas = niveis.map(subtotal);
+    var maxSoma = somas[somas.length - 1];
+    for (var n = 0; n < niveis.length; n++) {
+      if (somas[n] >= maxSoma * 0.9) {
+        if (somas[n] > atualSoma) { atual = niveis[n]; atualSoma = somas[n]; }
+        break;
+      }
+    }
+  });
+  if (!atual) return blocos;
+  // o texto da matéria pode estar em vários blocos irmãos dentro de um <article>: se ele traz bem mais texto, usa o <article>
+  var art = atual.closest('article');
+  if (art && art !== atual && !excluido(art) && subtotal(art) >= atualSoma * 1.15) atual = art;
+
+  // 3) blocos em ordem de documento
+  var vistos = {};
+  var itens = atual.querySelectorAll('p, h2, h3, blockquote, ul, ol, figure');
+  for (var k = 0; k < itens.length; k++) {
+    var el = itens[k];
+    var tag = el.tagName.toLowerCase();
+    // já coberto por uma lista, citação ou figura ancestral
+    var cont = el.parentElement && el.parentElement.closest('ul, ol, blockquote, figure');
+    if (cont && atual.contains(cont)) continue;
+    if (excluido(el)) continue;
+
+    if (tag === 'figure') {
+      var img = el.querySelector('img, amp-img');
+      var fonte = el.querySelector('source[srcset]');
+      var src = '';
+      if (img) src = util.melhorImagemSrcset(img.getAttribute('srcset') || img.getAttribute('data-srcset') || '') || img.getAttribute('data-src') || img.getAttribute('src') || '';
+      if (!src && fonte) src = util.melhorImagemSrcset(fonte.getAttribute('srcset') || '');
+      src = util.urlSegura(src);
+      if (!src || vistos[src]) continue;
+      vistos[src] = true;
+      var cap = el.querySelector('figcaption');
+      blocos.push({
+        tipo: 'figura',
+        src: src,
+        alt: img ? (img.getAttribute('alt') || '') : '',
+        legenda: cap ? (cap.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        credito: ''
+      });
+    } else if (tag === 'ul' || tag === 'ol') {
+      var lst = util.lista(el);
+      if (lst) blocos.push(lst);
+    } else if (tag === 'p') {
+      var txt = tamanho(el);
+      if (!txt) continue;
+      // rótulo solto ("Publicidade", "Leia mais"): curto e sem pontuação final
+      if (txt < 25 && !/[.!?…:”"»)]$/.test((el.textContent || '').trim())) continue;
+      blocos.push({ tipo: 'p', html: util.sanitizar(el) });
+    } else if (util.temTexto(el)) {
+      blocos.push({ tipo: tag, html: util.sanitizar(el) });
+    }
+  }
+  return blocos;
 }

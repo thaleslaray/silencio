@@ -120,8 +120,10 @@ try {
 
 // URLs de matéria (mesmos critérios de sites.js e das regras 5 e 9)
 var URLS_MATERIA = [
-  // uma regra só, por extensão de arquivo (igual à regra 5 do rules.json); a leitura decide pelo conteúdo
-  /^https:\/\/([a-z0-9-]+\.)*(uol\.com\.br|globo\.com|nytimes\.com)\/([^?#]*\.[gs]?html?|live\/[^?#]+)([?#]|$)/
+  // por extensão de arquivo (igual à regra 5 do rules.json); a leitura decide pelo conteúdo
+  /^https:\/\/([a-z0-9-]+\.)*(uol\.com\.br|globo\.com|nytimes\.com)\/([^?#]*\.[gs]?html?|live\/[^?#]+)([?#]|$)/,
+  // Estadão: /<seção>/.../<slug>/ com slug de 5 palavras ou mais (mesma alternativa da regra 5)
+  /^https:\/\/([a-z0-9-]+\.)*estadao\.com\.br\/([^\/?#]+\/)+[a-z0-9]+(-[a-z0-9]+){4,}\/([?#]|$)/
 ];
 
 function ehMateria(url) {
@@ -143,7 +145,7 @@ function garantirLeitura(tabId, url) {
 }
 
 // Hosts dos portais cobertos
-var HOSTS_SITES = /(^|\.)(uol\.com\.br|globo\.com|nytimes\.com)$/;
+var HOSTS_SITES = /(^|\.)(uol\.com\.br|globo\.com|nytimes\.com|estadao\.com\.br)$/;
 
 // Páginas entregues por Service Worker não recebem o cabeçalho CSP da regra de rede.
 // sem-sw.js já impede a página de registrar Service Workers novos; então basta apagar os antigos
@@ -212,7 +214,7 @@ try {
     try {
       var origens = ['https://www.globo.com', 'https://g1.globo.com', 'https://ge.globo.com', 'https://oglobo.globo.com',
         'https://gshow.globo.com', 'https://revistaquem.globo.com', 'https://revistamonet.globo.com', 'https://valor.globo.com',
-        'https://extra.globo.com', 'https://www.uol.com.br', 'https://noticias.uol.com.br', 'https://www1.folha.uol.com.br', 'https://www.bol.uol.com.br', 'https://www.nytimes.com'];
+        'https://extra.globo.com', 'https://www.uol.com.br', 'https://noticias.uol.com.br', 'https://www1.folha.uol.com.br', 'https://www.bol.uol.com.br', 'https://www.nytimes.com', 'https://www.estadao.com.br'];
       if (chrome.browsingData) chrome.browsingData.remove({ origins: origens }, { serviceWorkers: true, cacheStorage: true }).catch(function () {});
     } catch (e) {}
   });
