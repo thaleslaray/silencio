@@ -874,11 +874,74 @@ function extrairGenerico(doc, util) {
 // ---------- Reserva com o Mozilla Readability (vendor/Readability.js) ----------
 // Roda no HTML que o servidor entregou: o Readability trabalha numa cópia do documento e o resultado é
 // convertido nos mesmos blocos de site.extrair(). Nada de ler JSON de script da página nem de reexibir o que a página
-// escondeu (o próprio Readability descarta display:none, hidden e aria-hidden).
+// escondeu: só entra no Readability o que aparece na tela (ver marcarEscondidos logo abaixo).
+//
+// marcarEscondidos(vivo, copia): o Readability trabalha numa cópia sem estilo e só descarta escondido por `style`
+// inline, atributo `hidden` e `aria-hidden`; janelas de assinatura e menus escondidos por CSS de classe passariam
+// como "o maior bloco de texto". Aqui, todo elemento que na página viva está com display:none ou
+// visibility:hidden/collapse ganha o atributo `hidden` na cópia (pareada pela ordem de querySelectorAll('*')).
+// "vivo" e "copia" são documentos (ou elementos raiz) com a mesma estrutura. Não mexe na página viva.
+// Devolve quantos elementos marcou.
+function marcarEscondidos(vivo, copia) {
+  var marcados = 0;
+  try {
+    var doc = vivo.ownerDocument || vivo;
+    var janela = doc.defaultView;
+    if (!janela) return 0;
+    var a = vivo.querySelectorAll('*');
+    var b = copia.querySelectorAll('*');
+    if (a.length !== b.length) return 0; // estruturas diferentes: não arrisca marcar o elemento errado
+    var PULAR = /^(html|head|body|script|style|template|noscript|meta|link|title|base)$/i;
+    for (var i = 0; i < a.length; i++) {
+      var el = a[i];
+      if (PULAR.test(el.tagName)) continue;
+      var cs = janela.getComputedStyle(el);
+      if (!cs) continue;
+      var vis = cs.visibility;
+      if (cs.display === 'none' || vis === 'hidden' || vis === 'collapse') {
+        b[i].setAttribute('hidden', '');
+        marcados++;
+      }
+    }
+  } catch (e) {}
+  return marcados;
+}
+
+// Sinal de que a página é matéria (modo universal), olhando só o que aparece na tela. "raiz" é o documento ou um
+// clone já passado por marcarEscondidos. Devolve 'ld' (JSON-LD com @type de matéria; só metadados), 'readerable'
+// (isProbablyReaderable) ou null. O visibilityChecker próprio conta como escondido também quem está DENTRO de um
+// pai com `hidden` (o padrão do Readability só olha o próprio nó, e um modal escondido por classe, marcado no
+// pai, continuaria contando seus parágrafos).
+function sinalDeMateria(raiz) {
+  try {
+    var ld = metaJsonLd(raiz);
+    if (ld && ld.ehMateria) return 'ld';
+  } catch (e) {}
+  try {
+    var visivel = function (n) {
+      if (n.style && n.style.display === 'none') return false;
+      if (n.closest && n.closest('[hidden]')) return false;
+      var aria = n.closest && n.closest('[aria-hidden="true"]');
+      if (aria && !/fallback-image/.test(aria.className || '')) return false;
+      return true;
+    };
+    if (isProbablyReaderable(raiz, { visibilityChecker: visivel })) return 'readerable';
+  } catch (e) {}
+  return null;
+}
+
 // Devolve { blocos, titulo, autor, siteName, data, excerpt } ou null se o Readability não achou matéria.
 // "pronto" (opcional): artigo já devolvido pelo Readability em outro momento (modo universal, foto grande demais para guardar).
 function extrairReadability(doc, util, pronto) {
-  var artigo = pronto || new Readability(doc.cloneNode(true), { charThreshold: 500, keepClasses: false }).parse();
+  var artigo = pronto;
+  if (!artigo) {
+    var copia = doc.cloneNode(true);
+    // documento vivo (tem janela): só o que aparece na tela entra no Readability; o documento inerte da foto
+    // já veio marcado de quando a foto foi tirada. No modo universal o background marca a página viva antes de
+    // inserir o leitura.css (que esconde o body inteiro): marcar de novo aqui pegaria tudo como escondido.
+    if (doc.defaultView && !(typeof window !== 'undefined' && window.__silencioVivoMarcado)) marcarEscondidos(doc, copia);
+    artigo = new Readability(copia, { charThreshold: 500, keepClasses: false }).parse();
+  }
   if (!artigo || !artigo.content) return null;
 
   // o HTML do Readability é lido num documento inerte: sem scripts, sem imagens carregando, fora da página viva

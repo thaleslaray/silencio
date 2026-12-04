@@ -278,9 +278,19 @@ function fotoDaPagina(limite) {
   var ld = null;
   try { ld = metaJsonLd(document); } catch (e) {}
   r.ld = ld;
-  var leitura = false;
-  try { leitura = !!isProbablyReaderable(document); } catch (e) {}
-  if (ld && ld.ehMateria) leitura = true;
+  // só o que aparece na tela vai na foto e conta para "é matéria": marca com `hidden` o que o CSS esconde, num clone
+  // (a página real não muda), porque o html é lido depois num documento inerte, sem CSS (regra do sites.js)
+  var clone = null;
+  try {
+    clone = document.documentElement.cloneNode(true);
+    marcarEscondidos(document.documentElement, clone);
+  } catch (e) { clone = null; }
+  // sinal de matéria: JSON-LD de matéria ou isProbablyReaderable no que aparece (sem nenhum dos dois: não é matéria)
+  var sinal = null;
+  try { sinal = sinalDeMateria(clone || document); } catch (e) {}
+  if (!sinal && ld && ld.ehMateria) sinal = 'ld';
+  r.sinal = sinal;
+  var leitura = !!sinal;
   r.leitura = leitura;
   if (!leitura) return r;
   try {
@@ -294,7 +304,7 @@ function fotoDaPagina(limite) {
     }
     r.removidos = n;
   } catch (e) {}
-  var html = document.documentElement.outerHTML;
+  var html = clone ? clone.outerHTML : document.documentElement.outerHTML;
   if (html.length <= limite) r.html = html;
   else r.grande = true;
   return r;
@@ -303,12 +313,23 @@ function fotoDaPagina(limite) {
 // Roda o Readability na página viva (foto grande demais para guardar o html cru)
 function artigoDaPagina() {
   try {
-    var a = new Readability(document.cloneNode(true), { charThreshold: 500, keepClasses: false }).parse();
+    var copia = document.cloneNode(true);
+    marcarEscondidos(document, copia); // só o que aparece na tela entra no Readability
+    var a = new Readability(copia, { charThreshold: 500, keepClasses: false }).parse();
     if (!a || !a.content) return null;
     return { content: a.content, title: a.title, byline: a.byline, siteName: a.siteName, publishedTime: a.publishedTime, excerpt: a.excerpt };
   } catch (e) {
     return null;
   }
+}
+
+// Marca a própria página viva (a aba acabou de recarregar sem scripts) com `hidden` no que o CSS dela esconde.
+// Tem de rodar antes do insertCSS do leitura.css, que esconde o body inteiro: depois dele tudo pareceria escondido.
+function marcarPaginaViva() {
+  try {
+    marcarEscondidos(document, document);
+    window.__silencioVivoMarcado = true;
+  } catch (e) {}
 }
 
 function definirUniversal(arg) {
@@ -327,7 +348,7 @@ async function tirarFoto(tabId) {
   if (!f) return null;
   if (f.pdf) return { pdf: true };
   if (!f.leitura) return { leitura: false };
-  var foto = { leitura: true, tipo: 'html', html: f.html, artigo: null, url: f.url, ld: f.ld, removidos: f.removidos };
+  var foto = { leitura: true, sinal: f.sinal, tipo: 'html', html: f.html, artigo: null, url: f.url, ld: f.ld, removidos: f.removidos };
   if (f.grande) foto = await fotoComoArtigo(tabId, foto);
   return foto;
 }
@@ -465,6 +486,8 @@ async function lerUniversal(tab) {
   var tabId = tab && tab.id;
   var url = tab && tab.url;
   if (!tabId || ehProibida(url)) return { ok: false, motivo: 'proibido' };
+  // capa do site (caminho "/", com ou sem query) não é matéria: nem tira foto nem recarrega
+  try { if (new URL(url).pathname === '/') return { ok: false, motivo: 'nao-materia' }; } catch (e) {}
   var host = '';
   try { host = new URL(url).hostname; } catch (e) {}
   if (HOSTS_SITES.test(host) && ehMateria(url)) return { ok: true, motivo: 'portal-materia' };
@@ -504,6 +527,8 @@ async function injetarUniversal(tabId, st) {
       func: definirUniversal,
       args: [{ foto: foto, removidos: Number(foto.removidos) || 0 }]
     });
+    await chrome.scripting.executeScript({ target: { tabId: tabId }, files: ['sites.js'] });
+    await chrome.scripting.executeScript({ target: { tabId: tabId }, func: marcarPaginaViva });
     // o CSS entra por insertCSS: a página não precisa liberar recurso da extensão (web_accessible_resources só cobre os portais)
     await chrome.scripting.insertCSS({ target: { tabId: tabId }, files: ['leitura.css'] });
     await chrome.scripting.executeScript({

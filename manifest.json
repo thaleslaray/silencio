@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Silêncio",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "Notícias só com o texto, sem scripts, anúncios nem popups. Automática em UOL, Folha, Globo, Estadão e NYT; no resto, num clique.",
   "permissions": [
     "declarativeNetRequest",

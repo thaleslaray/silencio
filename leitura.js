@@ -252,7 +252,10 @@
           usouFoto = true;
         }
       }
-      if (!leituraSuficiente(escolhido)) {
+      // além dos limiares: sinal de matéria (JSON-LD de matéria ou isProbablyReaderable no que aparece), da foto ou do documento
+      var sinal = foto.sinal || null;
+      if (!sinal) { try { sinal = sinalDeMateria(document); } catch (e) {} }
+      if (!leituraSuficiente(escolhido) || !sinal) {
         revelar();
         avisarBackground({ tipo: 'universal-falhou' });
         return;
