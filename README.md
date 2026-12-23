@@ -1,39 +1,68 @@
+<div align="center">
+
 # Silêncio
 
-Uma extensão pro Chrome que abre notícias **só com o texto**. Sem anúncio, sem popup, sem "assine agora", sem vídeo tocando sozinho.
+**Extensão do Chrome que abre notícias só com o texto, para quem quer ler sem anúncio, popup nem vídeo tocando sozinho.**
 
-Basicamente: você clica numa matéria, e em vez daquela confusão, aparece uma página limpa com o título, a foto e o texto. Só isso.
+[![versão 3.2.1](https://img.shields.io/badge/vers%C3%A3o-3.2.1-blue)](CHANGELOG.md)
+[![Chrome Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4)](#instalação-manual)
+[![licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 
-## Pra que serve
+<img src="docs/fluxo.svg" alt="A matéria de notícia passa pelo Silêncio e aparece só com o texto" width="760">
 
-- Ler sem distração. Nenhum script do site roda na matéria.
-- Ler sem ser rastreado. Os domínios de anúncio e de rastreio são bloqueados.
+</div>
 
-## Onde funciona
+<details>
+<summary>Sumário</summary>
 
-| Site | O que muda |
-| --- | --- |
-| **UOL** | Matérias e colunas viram leitura limpa. A home abre sem anúncio. |
-| **Folha de S.Paulo** | Matérias e colunas viram leitura limpa. |
-| **Globo** (g1, ge, O Globo, gshow, revistas) | Matérias e posts de blog viram leitura limpa. A home abre sem anúncio. |
-| **Estadão** | Matérias (inclusive as do Acervo) viram leitura limpa. |
-| **New York Times** | Matérias e blogs ao vivo viram leitura limpa. A home abre sem anúncio. |
+- [Por que usar](#por-que-usar)
+- [Aviso de risco](#aviso-de-risco)
+- [Instalar com um prompt](#instalar-com-um-prompt)
+- [Uso](#uso)
+- [Onde funciona](#onde-funciona)
+- [Como é testado](#como-é-testado)
+- [Perguntas comuns](#perguntas-comuns)
+- [Instalação manual](#instalação-manual)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Limites conhecidos](#limites-conhecidos)
+- [Contribuindo](#contribuindo)
+- [Licença](#licença)
 
-Nos outros sites, dá pra usar o botão da extensão (veja em **Como usar**).
+</details>
 
-## Como instalar
+## Por que usar
 
-Leva uns dois minutos e não precisa saber nada de programação.
+Você clica numa matéria e, em vez daquela confusão, aparece uma página limpa com o título, a foto e o texto.
 
-1. Baixe esta pasta: clique no botão verde **Code** aqui em cima, depois em **Download ZIP**. Abra o ZIP; vai aparecer uma pasta chamada `silencio`. Guarde ela num lugar fixo, tipo Documentos. Se você apagar ou mover essa pasta depois, a extensão para de funcionar.
-2. No Chrome, digite na barra de endereço: `chrome://extensions` e aperte Enter.
-3. No canto superior direito, ligue a chave **Modo do desenvolvedor**.
-4. Arraste a pasta `silencio` pra dentro dessa página do Chrome e solte.
-5. Pronto. Vai aparecer o card **Silêncio** na lista.
+- Nenhum script do site roda na matéria.
+- Os domínios de anúncio e de rastreio das regras da extensão são bloqueados.
+- Automática em UOL, Folha, Globo, Estadão e New York Times; nos outros sites, num clique.
 
-Dica: clique no ícone de quebra-cabeça do lado da barra de endereço e no alfinete ao lado de "Silêncio", pra deixar o ícone sempre visível.
+## Aviso de risco
 
-## Como usar
+> [!IMPORTANT]
+> É uma extensão de uso pessoal, instalada no modo do desenvolvedor do Chrome (não está na loja). Ela muda o que **você** vê no **seu** navegador, parecido com o modo leitura do Safari. Com **Sempre neste site**, o Chrome pede permissão para a extensão ler e mudar as páginas daquele site.
+
+## Instalar com um prompt
+
+Abra o **Claude Desktop** na aba **Code** (ou o Claude Code no terminal), cole o texto abaixo e envie:
+
+```text
+Instale o Silêncio seguindo o guia
+https://raw.githubusercontent.com/thaleslaray/silencio/main/INSTALL.md
+Leia o guia inteiro antes de rodar qualquer comando e me diga o que vai fazer.
+```
+
+> [!NOTE]
+> Precisa do Google Chrome no computador. Alguns cliques na tela de extensões são seus: o Claude não faz por você.
+
+## Uso
+
+Nos sites da lista não tem o que ligar: abra uma matéria e ela já vem limpa. Para pedir ajuda ao Claude:
+
+```text
+Atualize a minha pasta do Silêncio para a última versão e me diga onde clicar para recarregar.
+```
 
 Nos sites da lista acima, não tem o que ligar. Abra uma matéria e ela já vem limpa.
 
@@ -58,6 +87,26 @@ Na barra de cima da leitura você tem:
 - **Ver original**: abre a página do jeito que o site mostra, com tudo. Use quando precisar de vídeo, comentários ou login.
 
 O ícone da extensão fica **verde com um número** quando bloqueou algo na página. Passe o mouse em cima pra ver o total desde a instalação.
+
+## Onde funciona
+
+| Site | O que muda |
+| --- | --- |
+| **UOL** | Matérias e colunas viram leitura limpa. A home abre sem anúncio. |
+| **Folha de S.Paulo** | Matérias e colunas viram leitura limpa. |
+| **Globo** (g1, ge, O Globo, gshow, revistas) | Matérias e posts de blog viram leitura limpa. A home abre sem anúncio. |
+| **Estadão** | Matérias (inclusive as do Acervo) viram leitura limpa. |
+| **New York Times** | Matérias e blogs ao vivo viram leitura limpa. A home abre sem anúncio. |
+
+Nos outros sites, dá pra usar o botão da extensão (veja em **Como usar**).
+
+## Como é testado
+
+O projeto **não tem testes automáticos**. Cada versão é conferida usando a extensão nos sites; o que isso prova depende de o site não ter mudado desde então.
+
+| Conferência automática | O que prova |
+|---|---|
+| Release (ao criar a marca `vX.Y.Z`) | A marca bate com a versão do `manifest.json` e os arquivos `.js` têm sintaxe válida |
 
 ## Perguntas comuns
 
@@ -94,31 +143,39 @@ Toda vez que a pasta muda, clique na seta circular do card em `chrome://extensio
 **Quero tirar a extensão.**
 Em `chrome://extensions`, clique em **Remover** no card. Pode apagar a pasta depois.
 
-## O que mudou na versão 3.2.0
+## Instalação manual
 
-- **Sem anúncios no site inteiro.** Nos sites do Sempre, os scripts e quadros que vêm de fora do site (anúncios, popups, rastreadores) ficam bloqueados também na capa e nas páginas de seção, não só nas matérias.
-- **Ver original libera tudo.** Com **Ver original**, os scripts de fora voltam, e com eles vídeos embutidos e comentários de outros serviços. Quem já tinha sites ligados na 3.1.0 ganha o bloqueio sozinho na atualização.
+1. Clique no botão verde **Code** no topo desta página e em **Download ZIP**. Abra o ZIP e guarde a pasta num lugar fixo (ex.: Documentos). Se apagar ou mover a pasta, a extensão para de funcionar.
+2. No Chrome, abra `chrome://extensions` e ligue o **Modo do desenvolvedor**.
+3. Arraste a pasta para dentro dessa página. Aparece o card **Silêncio**. Para deixar o ícone visível, clique no quebra-cabeça ao lado da barra de endereço e no alfinete.
 
-## O que mudou na versão 3.1.0
+## Estrutura do repositório
 
-- **Sempre neste site já vem marcado.** No painel, a chave aparece ligada num site novo. Ao clicar em **Ler em silêncio**, o Chrome pede a permissão uma vez, e o site entra na lista. Se você desmarcar a chave ou recusar a permissão, o site não é proposto de novo.
-- **Passo a passo na instalação.** Ao instalar, abre uma página que mostra onde fica o ícone, como fixá-lo na barra e como ler em qualquer site. Para rever depois, abra **Gerenciar sites** e clique em **Como usar**.
+```text
+manifest.json        o que o Chrome lê para instalar
+background.js        regras de rede e estado de cada aba
+content.js, leitura.js, sites.js   montam o modo leitura
+popup.*, opcoes.*, bemvindo.*      telas da extensão
+rules.json           regras de bloqueio
+vendor/              Readability (Apache 2.0, licença na pasta)
+icons/               ícones e o script que os gera
+TECNICO.md           como funciona por dentro
+INSTALL.md           guia que o agente segue no "Instalar com um prompt"
+```
 
-## O que mudou na versão 3.0.0
+## Limites conhecidos
 
-- **Funciona em qualquer site.** Clique no ícone e em **Ler em silêncio**, ou aperte **Alt+Shift+S**. A página recarrega sem os scripts do site e vira leitura limpa.
-- **Sempre neste site.** Ligue a chave no painel do ícone e as matérias daquele site passam a abrir limpas sozinhas. Para tirar, use **Gerenciar sites**.
-- **Painel novo no ícone.** Mostra o que está acontecendo na aba, quantas coisas foram removidas e o atalho.
-- Da 2.9.0: o **Estadão** entrou na lista e o **modo de reserva** monta a leitura quando um site muda o layout.
+- A lista de sites depende do layout deles: quando um muda, a leitura pode vir incompleta.
+- Na leitura, vídeo, comentário e login não funcionam; use **Ver original**.
+- A galeria de fotos da Folha mostra só a primeira foto.
+- No New York Times sem assinatura, vem só o começo da matéria.
+- O botão só funciona em páginas de texto.
+- Não está na Chrome Web Store: atualizar é baixar de novo e recarregar.
 
-Na **3.0.1**: as matérias de UOL, Folha, Globo, Estadão e NYT voltaram a abrir sem nenhum script do site. Desde a 2.9.0, o Chrome ignorava a regra que bloqueia os scripts (a leitura aparecia limpa, mas o site rodava por baixo).
+## Contribuindo
 
-Já tinha instalado? Atualize a pasta e clique na seta circular do card em `chrome://extensions`.
+Veja [CONTRIBUTING.md](CONTRIBUTING.md). Mudanças estão em [CHANGELOG.md](CHANGELOG.md). Para avisar de uma falha de segurança, veja [SECURITY.md](SECURITY.md).
 
-## Aviso
+## Licença
 
-É uma extensão de uso pessoal: ela muda o que **você** vê no **seu** navegador, igual ao modo leitura do Safari. Ela não pega nada que o site não tenha mandado pra você.
-
-## Pra quem é técnico
-
-Como funciona por dentro, regras de rede, seletores de cada site e como o modo leitura é montado: [TECNICO.md](TECNICO.md).
+[MIT](LICENSE), Thales Laray. A pasta `vendor/` traz o Readability, com [licença própria](vendor/LICENSE).
